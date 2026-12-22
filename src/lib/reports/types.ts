@@ -142,6 +142,8 @@ export type ReportDef = {
   // Replaces the generic styled workbook when the Excel file must match an external
   // template exactly (e.g. the MIRA Green Tax sheet) — no title block, no totals.
   renderXlsx?: (result: ReportResult) => Promise<Buffer>;
+  // The same for CSV (e.g. MIRA's guest upload template): the file is written exactly.
+  renderCsv?: (result: ReportResult) => Buffer;
 };
 
 export type ReportFormat = "pdf" | "xlsx" | "csv" | "txt";

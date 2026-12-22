@@ -23,6 +23,7 @@ rules that still bind, where the code is.
 
 | Section | Released | Was |
 |---|---|---|
+| [MIRA guest registration](#mira-guest-registration--20261222-1044) | 9.12.0 | `MIRA_PLAN.md` |
 | [Agent Portal and Agent API](#agent-portal-and-agent-api--20261113-1952) | 9.0.1 to 9.9.0 | `AGENT_PORTAL_PLAN.md` |
 | [Mobile polish](#mobile-polish--20261109-0945) | 8.2.0, phone pass 8.13.x | `MOBILE_PLAN.md` |
 | [Hub level and Channel Manager](#hub-level-and-channel-manager-beds24--20261014-1204) | 2026-07-28, own account 8.8.4 | `HUB_CHANNEL_MANAGER_PLAN.md` |
@@ -45,6 +46,52 @@ rules that still bind, where the code is.
 | [Multi-tenancy and RBAC retrofit](#multi-tenancy-and-rbac-retrofit--20260719-1239) | 2026-07-18 | `MASTER_PLAN.md` |
 
 ---
+
+## MIRA guest registration — 2026/12/22 10:44
+
+Was: `MIRA_PLAN.md`. Released in 9.12.0. Rules: DECISIONS.md "MIRA guest registration: API
+and CSV". Guest data follows what MIRA (the Maldives tax authority) needs for Green Tax guest
+registration, and registrations reach MIRA's Maldives Guest Information System (MGIS) either
+as MIRA's CSV upload or pushed through its API.
+
+**What shipped**
+
+- M1, fixed lists: title Mr / Mrs / Ms, gender Male / Female, ID type Passport / National ID /
+  Visa / Driver's license / Other. No longer in Hub Guest Lists; existing data normalised.
+- M2, Green Tax category on the profile: 1 subject (default), 2 Maldivian (from the
+  nationality), 3 not subject; 4 (under the exemption age) worked out at check-in. Replaced
+  the "Green Tax exempt" and work-permit ticks.
+- M3, MIRA mapping: the nationality and country list is MIRA's own (247 codes, MIRA's names);
+  booking method from the travel agent, then the source, else FIT.
+- M4, the MIRA Guest Upload report (`fin-mira-guest-upload`), CSV in MIRA's template.
+- M5, the API: we push to MGIS with the key MIRA issues to the property (`Authorization:
+  ApiKey <key>`), from Hub › the property › Green Tax: test, send now, automatic sending (job
+  `mira-guest-sync`), refusals and cancellations listed. Spec: the MGIS Taxpayer Integration
+  API, UAT `https://api-uat.mgis.gov.mv/swagger/v1/swagger.json` (read 2026-12-22).
+
+**Rules that still bind**
+
+- A registration is resent only when its payload changes (`payloadKey` sorts keys: jsonb does
+  not keep them). Check-out is empty until the guest has left.
+- MIRA cannot edit a name or ID number: change one after a send and the old record is
+  cancelled, the guest re-registered as External Id `<id>~2`. A removal in the Hub queues a
+  cancellation (`queueMiraCancellation`, inside the delete's transaction).
+- `visaCategoryId` is the Green Tax category; results are matched on `externalId`. Both are
+  assumptions until tested on UAT with a real key (TODO.md).
+- Stored nationality and country values stay alpha-2; `findCountry` resolves names, MIRA's
+  alternative names, alpha-3, MRZ codes and the seven territories MIRA lacks (`REMAPPED`).
+  The phone list uses `ISO_COUNTRIES`.
+
+**Where the code is**
+
+- `src/lib/guest-lists.ts`, `src/lib/green-tax-exemption.ts`, `src/lib/countries.ts`.
+- `src/lib/mira/`: `countries.ts`, `guest-record.ts` (one record per registration, for both
+  routes), `csv.ts`, `api.ts` (MGIS client), `sync.ts` (what to send, re-entry, cancellations).
+- `src/components/hub/mira-connection.tsx`; routes `/api/hub/green-tax/mira` (+ `/test`, `/send`).
+- Models `MiraConnection`, `MiraCancellation`, `GuestRegistration.mira*`. Migrations
+  `20261221120000_mira_guest_fields`, `20261222043050_mira_api`, `20261222090000_mira_country_list`.
+- Tests: `tests/business-rules/mira.test.ts`, `mira-api.test.ts` (a fake MGIS),
+  `green-tax-exemption.test.ts`.
 
 ## Agent Portal and Agent API — 2026/11/13 19:52
 

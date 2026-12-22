@@ -26,6 +26,7 @@ import {
 import { INPUT_EMAIL } from "@/lib/input-presets"
 import { cn } from "@/lib/utils"
 import { toast } from "@/lib/toast"
+import { GENDERS, ID_TYPES } from "@/lib/guest-lists"
 
 type SlotSummary = { id: string; slotIndex: number; isPrimary: boolean; displayName: string | null; status: string }
 type ReservationSummary = { reservationId: string; confirmationNo: string; checkInDate: string; checkOutDate: string; slots: SlotSummary[] }
@@ -646,10 +647,9 @@ function SlotFormView({
                       <FormItem>
                         <FormLabel>Document type</FormLabel>
                         <Select value={field.value} onValueChange={field.onChange}>
-                          <FormControl><SelectTrigger className="w-full"><SelectValue placeholder="Select" /></SelectTrigger></FormControl>
+                          <FormControl><SelectTrigger className="w-full"><SelectValue placeholder="Select">{ID_TYPES.find((t) => t.code === field.value)?.label}</SelectValue></SelectTrigger></FormControl>
                           <SelectContent>
-                            <SelectItem value="PASSPORT">Passport</SelectItem>
-                            <SelectItem value="NATIONAL_ID">National ID</SelectItem>
+                            {ID_TYPES.map((t) => <SelectItem key={t.code} value={t.code}>{t.label}</SelectItem>)}
                           </SelectContent>
                         </Select>
                         <FormMessage />
@@ -723,11 +723,9 @@ function SlotFormView({
                     <FormItem>
                       <FormLabel>Gender</FormLabel>
                       <Select value={field.value} onValueChange={field.onChange}>
-                        <FormControl><SelectTrigger className="w-full"><SelectValue placeholder="Select" /></SelectTrigger></FormControl>
+                        <FormControl><SelectTrigger className="w-full"><SelectValue placeholder="Select">{GENDERS.find((g) => g.code === field.value)?.label}</SelectValue></SelectTrigger></FormControl>
                         <SelectContent>
-                          <SelectItem value="MALE">Male</SelectItem>
-                          <SelectItem value="FEMALE">Female</SelectItem>
-                          <SelectItem value="OTHER">Other</SelectItem>
+                          {GENDERS.map((g) => <SelectItem key={g.code} value={g.code}>{g.label}</SelectItem>)}
                         </SelectContent>
                       </Select>
                       <FormMessage />

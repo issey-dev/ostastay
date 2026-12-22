@@ -20,6 +20,7 @@ import { processDueWebhooks } from "@/lib/website-api/webhooks";
 import { expireStaleSpaHolds } from "@/lib/spa-booking";
 import { expireDueOptions } from "@/lib/reservations/options";
 import { processDueCheckpoints } from "@/lib/groups/release";
+import { syncMiraProperty } from "@/lib/mira/sync";
 
 // The job registry. Adding a job here is all that is needed for cron to pick it up —
 // /api/jobs/run iterates this list.
@@ -427,6 +428,35 @@ export const groupBlockReleaseJob: Job = {
   },
 };
 
+/**
+ * Send new and changed guest registrations to MIRA's MGIS API (DEV_LOG.md "MIRA guest registration"), for every
+ * property that has a key saved and automatic sending on. MGIS wants each check-in within 24
+ * hours; registrations are made at Night Audit, so a run every few minutes is ample. One
+ * property's failure is recorded and the others still run.
+ */
+export const miraGuestSyncJob: Job = {
+  name: "mira-guest-sync",
+  description: "Send guest registrations to MIRA (MGIS)",
+  run: async (enterpriseId) => {
+    const conns = await prisma.miraConnection.findMany({
+      where: { autoSend: true, apiKey: { not: null }, property: { enterpriseId } },
+      select: { propertyId: true, property: { select: { name: true } } },
+    });
+    const parts: string[] = [];
+    let items = 0;
+    for (const c of conns) {
+      try {
+        const r = await syncMiraProperty(c.propertyId);
+        items += r.sent + r.failed + r.cancelled;
+        if (r.sent || r.failed || r.incomplete || r.cancelled) parts.push(`${c.property.name}: ${r.summary}`);
+      } catch (e) {
+        parts.push(`${c.property.name}: ${e instanceof Error ? e.message : "failed"}`);
+      }
+    }
+    return { itemsProcessed: items, summary: parts.length ? parts.join("; ") : "Nothing to send" };
+  },
+};
+
 export const JOBS: readonly Job[] = [
   channelKeepAliveJob,
   channelLogPruneJob,
@@ -440,6 +470,7 @@ export const JOBS: readonly Job[] = [
   notificationAlertsJob,
   optionExpiryJob,
   groupBlockReleaseJob,
+  miraGuestSyncJob,
 ];
 
 export function findJob(name: string): Job | undefined {

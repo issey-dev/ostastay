@@ -4,6 +4,7 @@ import { resolveEregistrationLink, reservationIdsForLink } from "@/lib/eregistra
 import { sniffImageType, MAX_UPLOAD_BYTES } from "@/lib/eregistration/storage";
 import { extractText, parseMrzPassport, parseMaldivianNid } from "@/lib/eregistration/ocr";
 import { alpha2For } from "@/lib/countries";
+import { normalizeGender } from "@/lib/guest-lists";
 
 // Experimental auto-fill: OCR's an uploaded ID photo and returns best-guess fields for the
 // client to offer as suggestions — this never writes to the slot itself, so a bad/blurry
@@ -57,7 +58,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ tok
         firstName: passport.givenNames || null,
         lastName: passport.surname || null,
         dateOfBirth: passport.dateOfBirth,
-        gender: passport.sex,
+        gender: normalizeGender(passport.sex),
         // MRZ codes are ISO alpha-3 ("GBR") — resolve to the alpha-2 code ("GB") the
         // guest form's picker and the profile store; falls back to the raw code if it's
         // somehow unrecognized rather than dropping the field.

@@ -351,14 +351,8 @@ async function main() {
       create: { mealPlanId: hbPlan.id, allocationId: allocId },
     });
   }
-  // 8. System codes (LOVs).
+  // 8. System codes (LOVs). Title, gender and ID type are fixed lists (src/lib/guest-lists.ts).
   const systemCodes = [
-    { category: "GENDER", code: "M", value: "Male", sortOrder: 1 },
-    { category: "GENDER", code: "F", value: "Female", sortOrder: 2 },
-    { category: "TITLE", code: "MR", value: "Mr", sortOrder: 1 },
-    { category: "TITLE", code: "MRS", value: "Mrs", sortOrder: 2 },
-    { category: "TITLE", code: "MS", value: "Ms", sortOrder: 3 },
-    { category: "ID_TYPE", code: "PASSPORT", value: "Passport", sortOrder: 1 },
     // Profiles redesign (2026-07-20) — VIP Level replaces the old free-text Loyalty
     // Tier; Preferences is a new general multi-select distinct from Dietary/Room prefs.
     { category: "VIP_LEVEL", code: "SILVER", value: "Silver", sortOrder: 1 },

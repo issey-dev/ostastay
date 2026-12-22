@@ -37,7 +37,7 @@ type Profile = {
   anniversaryDate: string | null
   vipLevel: string | null
   photoUrl: string | null
-  greenTaxExempt: boolean
+  greenTaxCategory: number
   gender: string | null
   nationality?: string | null
   isActive?: boolean

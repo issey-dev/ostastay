@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { resolveEregistrationLink, reservationIdsForLink } from "@/lib/eregistration/resolve-link";
 import { isValidSignatureDataUrl } from "@/lib/eregistration/storage";
 import { serializeChildrenInfo, parseChildrenInfo } from "@/lib/eregistration/slots";
+import { normalizeGender } from "@/lib/guest-lists";
 
 type SlotLike = { isPrimary: boolean; existingProfileId: string | null };
 
@@ -142,7 +143,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ to
   }
   if ("dateOfBirth" in body) data.dateOfBirth = parseDate(body.dateOfBirth);
   if ("nationality" in body) data.nationality = clip(body.nationality);
-  if ("gender" in body) data.gender = clip(body.gender);
+  if ("gender" in body) data.gender = normalizeGender(clip(body.gender));
   if ("email" in body) data.email = clip(body.email);
   if ("mobile" in body) data.mobile = clip(body.mobile);
   if ("addressFull" in body) data.addressFull = clipLong(body.addressFull);

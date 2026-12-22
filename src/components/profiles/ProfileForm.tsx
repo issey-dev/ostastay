@@ -27,7 +27,9 @@ import { SubmitButton } from "@/components/ui/submit-button"
 import { CommunicationsManager } from "@/components/profiles/communications-manager"
 import { AddressManager } from "@/components/profiles/address-manager"
 import { IdentificationManager } from "@/components/profiles/identification-manager"
-import { autoExemptReason, EXEMPT_REASON_LABELS } from "@/lib/green-tax-exemption"
+import { GREEN_TAX_CATEGORY_LABELS, GREEN_TAX_CATEGORY_SHORT_LABELS, isInfant, isMaldivian } from "@/lib/green-tax-exemption"
+import { GENDERS, TITLES, genderForTitle } from "@/lib/guest-lists"
+import { FixedListSelect } from "@/components/ui/fixed-list-select"
 import { AttachmentsManager } from "@/components/profiles/attachments-manager"
 import { NotesPanel } from "@/components/profiles/notes-panel"
 import { PreferencesEditor } from "@/components/profiles/preferences-editor"
@@ -57,7 +59,8 @@ const profileFormSchema = z.object({
   vipLevel: z.string().optional(),
   membershipNumber: z.string().optional(),
   photoUrl: z.string().url({ message: "Invalid URL" }).optional().or(z.literal("")),
-  greenTaxExempt: z.boolean().default(false),
+  // MIRA Green Tax category stored on the profile: 1, 2 (Maldivian, automatic) or 3.
+  greenTaxCategory: z.coerce.number().int().min(1).max(3).default(1),
   marketingOptIn: z.boolean().default(false),
   isIncognito: z.boolean().default(false),
   iataNumber: z.string().optional(),
@@ -149,7 +152,7 @@ export default function ProfileForm({ initialData, upid, defaultType = "GUEST", 
       vipLevel: initialData?.vipLevel || "",
       membershipNumber: initialData?.membershipNumber || "",
       photoUrl: initialData?.photoUrl || "",
-      greenTaxExempt: initialData?.greenTaxExempt ?? false,
+      greenTaxCategory: initialData?.greenTaxCategory ?? 1,
       marketingOptIn: initialData?.marketingOptIn ?? false,
       isIncognito: initialData?.isIncognito ?? false,
       iataNumber: initialData?.iataNumber || "",
@@ -187,19 +190,19 @@ export default function ProfileForm({ initialData, upid, defaultType = "GUEST", 
   const dateOfBirth = form.watch("dateOfBirth")
   const age = dateOfBirth ? differenceInYears(new Date(), dateOfBirth) : null
 
-  // Green Tax exemption that follows from the profile itself (owner, 2026-09-25): under 2,
-  // Maldivian, or a work-permit document. Shown as a locked tick with its reason; it is
-  // worked out again at every posting (src/lib/green-tax-exemption.ts), never stored, so
-  // the box below only records a MANUAL exemption.
+  // Green Tax category (owner, 2026-12-21, DECISIONS "MIRA guest registration"): a Maldivian
+  // nationality always gives 2 and locks the field; otherwise 1 (default) or 3 by hand. 4
+  // (under the exemption age) is never stored: it is worked out at check-in from the date
+  // of birth, so the form only notes it.
   const nationality = form.watch("nationality")
-  const [hasWorkPermit, setHasWorkPermit] = useState(false)
-  const autoExempt = isIndividual
-    ? autoExemptReason(
-        { dateOfBirth: dateOfBirth ?? null, nationality: nationality || null, documents: hasWorkPermit ? [{ isWorkPermit: true }] : [] },
-        new Date(),
-        2
-      )
-    : null
+  const maldivian = isMaldivian(nationality || null)
+  useEffect(() => {
+    const current = form.getValues("greenTaxCategory")
+    if (maldivian && current !== 2) form.setValue("greenTaxCategory", 2, { shouldDirty: true })
+    else if (!maldivian && current === 2) form.setValue("greenTaxCategory", 1, { shouldDirty: true })
+  }, [maldivian, form])
+  const infantNow = isIndividual && isInfant(dateOfBirth ?? null, new Date(), 2)
+  const categoryOptions = (maldivian ? [2] : [1, 3]).map((c) => ({ code: String(c), label: `${c} · ${GREEN_TAX_CATEGORY_SHORT_LABELS[c as 1 | 2 | 3]}` }))
 
   // "No of Visits to Property" is live-computed (Profile has no propertyId of its own —
   // see stay-history route) and only meaningful once the profile exists and there's an
@@ -354,7 +357,17 @@ export default function ProfileForm({ initialData, upid, defaultType = "GUEST", 
                         <FormItem className="md:col-span-1">
                           <FormLabel>Title</FormLabel>
                           <FormControl>
-                            <SystemCodeSelect category="TITLE" value={field.value || ""} onValueChange={field.onChange} placeholder="Title" />
+                            <FixedListSelect
+                              options={TITLES}
+                              value={field.value || ""}
+                              onValueChange={(v) => {
+                                field.onChange(v)
+                                // Gender follows the title when it is still empty.
+                                const g = genderForTitle(v)
+                                if (g && !form.getValues("gender")) form.setValue("gender", g, { shouldDirty: true })
+                              }}
+                              placeholder="Title"
+                            />
                           </FormControl>
                           <FormMessage />
                         </FormItem>
@@ -406,7 +419,7 @@ export default function ProfileForm({ initialData, upid, defaultType = "GUEST", 
                         <FormItem className="md:col-span-1">
                           <FormLabel>Gender</FormLabel>
                           <FormControl>
-                            <SystemCodeSelect category="GENDER" value={field.value || ""} onValueChange={field.onChange} placeholder="Gender" />
+                            <FixedListSelect options={GENDERS} value={field.value || ""} onValueChange={field.onChange} placeholder="Gender" />
                           </FormControl>
                           <FormMessage />
                         </FormItem>
@@ -574,7 +587,7 @@ export default function ProfileForm({ initialData, upid, defaultType = "GUEST", 
                 </CardHeader>
                 <CardContent className="space-y-6">
                   {isEditMode ? (
-                    <IdentificationManager upid={upid!} onDocuments={(docs) => setHasWorkPermit(docs.some((d) => d.isWorkPermit))} />
+                    <IdentificationManager upid={upid!} />
                   ) : (
                     <p className="text-xs text-muted-foreground">
                       Identification documents can be added once the profile is saved.
@@ -1065,27 +1078,30 @@ export default function ProfileForm({ initialData, upid, defaultType = "GUEST", 
                       </FormItem>
                     )}
                   />
-                  <FormField
-                    control={form.control}
-                    name="greenTaxExempt"
-                    render={({ field }) => (
-                      <FormItem className="flex flex-row items-start space-x-2 space-y-0">
-                        <FormControl>
-                          <Checkbox
-                            checked={field.value || !!autoExempt}
-                            disabled={!!autoExempt}
-                            onCheckedChange={field.onChange}
-                          />
-                        </FormControl>
-                        <div className="space-y-0.5">
-                          <FormLabel className="cursor-pointer text-sm">Green Tax exempt</FormLabel>
-                          {autoExempt && (
-                            <p className="text-xs text-muted-foreground">Automatic: {EXEMPT_REASON_LABELS[autoExempt].toLowerCase()}</p>
+                  {isIndividual && (
+                    <FormField
+                      control={form.control}
+                      name="greenTaxCategory"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Green Tax category</FormLabel>
+                          <FormControl>
+                            <FixedListSelect
+                              options={categoryOptions}
+                              value={String(field.value ?? 1)}
+                              onValueChange={(v) => field.onChange(Number(v))}
+                              disabled={maldivian}
+                            />
+                          </FormControl>
+                          {maldivian && <p className="text-xs text-muted-foreground">Set from the Maldivian nationality.</p>}
+                          {infantNow && (
+                            <p className="text-xs text-muted-foreground">Reported as 4 ({GREEN_TAX_CATEGORY_LABELS[4].toLowerCase()}) while under the exemption age at check-in.</p>
                           )}
-                        </div>
-                      </FormItem>
-                    )}
-                  />
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  )}
                   <FormField
                     control={form.control}
                     name="isIncognito"

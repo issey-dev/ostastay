@@ -508,6 +508,8 @@ model Property {
   eodRuns             EodRun[]
   guestRegistrations  GuestRegistration[]
   greenTaxFilings     GreenTaxFiling[]
+  miraConnection      MiraConnection?
+  miraCancellations   MiraCancellation[]
   greenTaxCorrections GreenTaxCorrection[]
   eodReports          EodReport[]
   cashierShifts       CashierShift[]
@@ -1045,7 +1047,12 @@ model Profile {
   // values in src/lib/green-tax-sheet.ts (BOOKING_METHODS). A reservation takes it from
   // its travel agent; a booking with no agent reports "FIT".
   bookingMethod     String?
-  greenTaxExempt    Boolean    @default(false)
+  // MIRA Green Tax category, stored: 1 subject to Green Tax (default), 2 Maldivian (set
+  // automatically from a Maldivian nationality), 3 not subject, other than Maldivians.
+  // 4 (under the exemption age) is never stored: worked out from dateOfBirth at check-in
+  // and it overrides this (src/lib/green-tax-exemption.ts, DECISIONS "MIRA guest registration").
+  greenTaxCategory  Int        @default(1)
+  // Fixed lists (src/lib/guest-lists.ts): title MR | MRS | MS, gender M | F.
   gender            String?
   membershipNumber  String?
   marketingOptIn    Boolean    @default(false)
@@ -1180,7 +1187,7 @@ model ProfileDocument {
   id                       String    @id @default(uuid())
   upid                     String
   profile                  Profile   @relation(fields: [upid], references: [upid], onDelete: Cascade)
-  documentType             String // PASSPORT, NATIONAL_ID
+  documentType             String // fixed list: PASSPORT | NATIONAL_ID | VISA | DRIVERS_LICENSE | OTHER (src/lib/guest-lists.ts)
   documentNumber           String
   issuingCountry           String?
   issueDate                DateTime?
@@ -1192,9 +1199,6 @@ model ProfileDocument {
   // is applied here; the same file is never copied, just pointed at from both places.
   documentImageStoragePath String?
   isPrimary                Boolean   @default(true)
-  // The guest holds a Maldives work permit (Green Tax sheet category 3). Ticked on the
-  // identification it applies to; any flagged document makes the profile a permit holder.
-  isWorkPermit             Boolean   @default(false)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1215,15 +1219,15 @@ model ProfileNote {
 }
 
 model RatePlan {
-  id              String              @id @default(uuid())
-  propertyId      String
-  property        Property            @relation(fields: [propertyId], references: [id], onDelete: Cascade)
-  channelMap      ChannelRatePlanMap?
-  code            String
-  name            String
-  description     String?
-  priority        Int                 @default(0)
-  isNegotiated    Boolean             @default(false)
+  id               String              @id @default(uuid())
+  propertyId       String
+  property         Property            @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  channelMap       ChannelRatePlanMap?
+  code             String
+  name             String
+  description      String?
+  priority         Int                 @default(0)
+  isNegotiated     Boolean             @default(false)
   // Agent sales window (Agent Portal plan A-11): linked Sources may request slots on this
   // plan from this moment (minus a Source's earlyAccessDays). Null = always open.
   agentSalesOpenAt DateTime?
@@ -1231,8 +1235,8 @@ model RatePlan {
   // familiarization trips) and internal staff/owner use. Pure labels for now, same
   // starting point isNegotiated had before its Negotiated Rates follow-up; no posting
   // or reporting behavior is tied to them yet.
-  isComplimentary Boolean             @default(false)
-  isHouseUse      Boolean             @default(false)
+  isComplimentary  Boolean             @default(false)
+  isHouseUse       Boolean             @default(false)
 
   // The charge code this plan's nightly room charge posts against at Night Audit —
   // usually the property's main Accommodation code. Null means "use the enterprise
@@ -1400,8 +1404,8 @@ model Reservation {
   primaryGuestId String
   primaryGuest   Profile  @relation(fields: [primaryGuestId], references: [upid])
 
-  travelAgentId String?
-  travelAgent   Profile? @relation("TravelAgent", fields: [travelAgentId], references: [upid])
+  travelAgentId   String?
+  travelAgent     Profile? @relation("TravelAgent", fields: [travelAgentId], references: [upid])
   // Where the booking came from as a commercial party (Agent Portal plan A-21): a SOURCE
   // profile, beside the Travel Agent; both can be set. A group pickup inherits its block's.
   sourceProfileId String?
@@ -1418,30 +1422,30 @@ model Reservation {
   // Night Audit nightly posting and from occupancy. See src/lib/groups/posting-master.ts.
   isPostingMaster   Boolean     @default(false)
 
-  checkInDate           DateTime
-  checkOutDate          DateTime
+  checkInDate             DateTime
+  checkOutDate            DateTime
   // Actual arrival timestamp, set when the guest is checked in (status → IN_HOUSE).
   // Used to order guest Registration No assignment at EOD (check-in date then time).
-  checkedInAt           DateTime?
+  checkedInAt             DateTime?
   // Actual departure timestamp, set at check-out (status → CHECKED_OUT) and cleared when
   // a check-out is reversed. Its calendar date is treated as the checkout's business day,
   // which gates the same-day-only reversal of any City-Ledger (debtor) invoice finalized
   // at checkout — see api/reservations/[id]/reverse-check-out/route.ts.
-  checkedOutAt          DateTime?
+  checkedOutAt            DateTime?
   // Optional per-reservation fee-rule selections (PropertyFeeRule ids, one per type). The
   // chosen rule drives the fee computed at its event: DEPOSIT (suggested pre-arrival
   // amount), CANCELLATION (posted on cancel), NO_SHOW (posted at Night Audit). Null = no
   // rule of that type applies = no fee. Plain id references (not FK relations) — a deleted
   // or disabled rule is simply treated as "no fee" at apply time.
-  depositFeeRuleId      String?
-  cancellationFeeRuleId String?
-  noShowFeeRuleId       String?
+  depositFeeRuleId        String?
+  cancellationFeeRuleId   String?
+  noShowFeeRuleId         String?
   // The last stay-night (date) already billed upfront by an Advance Bill. Night Audit
   // skips room/allocation/green-tax posting for any night on or before this date — those
   // nights were posted (dated the settlement day) when the Advance Bill was generated, so
   // re-posting them would double-charge. Null = nothing advance-billed. See
   // api/reservations/[id]/advance-bill/route.ts.
-  advanceBilledThrough  DateTime?
+  advanceBilledThrough    DateTime?
   // The last Advance Folio (Agent Portal plan A-23, Phase 8): its check number, the business
   // date it was posted on, and advanceBilledThrough before it, so a mistake can be reversed
   // the same business day (void those lines, restore the date).
@@ -1449,60 +1453,60 @@ model Reservation {
   advanceFolioDate        DateTime?
   advanceFolioPrevThrough DateTime?
   advanceFolioFolioId     String?
-  adults                Int       @default(1)
-  children              Int       @default(0)
+  adults                  Int       @default(1)
+  children                Int       @default(0)
   // Under the enterprise's Green Tax exemption age (EnterpriseSettings.greenTaxExemptAge)
   // — tracked as its own occupancy bucket rather than inferred from `children`, since
   // Reservation carries only headcounts, not individual guest birthdates. Infants are
   // exempt from Green Tax and are not counted toward room occupancy.
-  infants               Int       @default(0)
-  mealPlan              String    @default("NONE")
-  status                String    @default("RESERVED")
+  infants                 Int       @default(0)
+  mealPlan                String    @default("NONE")
+  status                  String    @default("RESERVED")
   // Set when the reservation is cancelled (status → CANCELLED): the moment and the
   // operator-supplied reason. Drives the Cancellations & No-Shows report so it can
   // be filtered by "cancelled on date X" rather than a proxy timestamp.
-  cancelledAt           DateTime?
-  cancellationReason    String?
+  cancelledAt             DateTime?
+  cancellationReason      String?
   // Set when the reservation is marked a no-show (status → NO_SHOW), by Night Audit
   // for un-arrived bookings or manually. The business date the no-show was recorded.
-  noShowAt              DateTime?
+  noShowAt                DateTime?
   // Free-text front-desk note surfaced on the guest Confirmation Letter (e.g. "Honeymoon
   // — high floor requested") — deliberately a single field on the reservation itself,
   // not sourced from ReservationTrace (that's an operational task/message log, not
   // curated guest-facing text).
-  remarks               String?
+  remarks                 String?
   // Derived at create/edit time (see src/lib/reservation-assignments.ts) whenever two
   // date-adjacent segments assign different physical rooms — i.e. the stay itself
   // requires a mid-stay room change on a known future date, distinct from the ad-hoc
   // RoomAssignment/room-move flow (RESERVATIONS/route.ts room-move) which only ever
   // acts "as of today". Surfaced as a badge on the reservation and via the Front
   // Office "Room Moves Due Today" worklist (front-office/summary route).
-  hasScheduledRoomMove  Boolean   @default(false)
+  hasScheduledRoomMove    Boolean   @default(false)
 
   // Agent Portal plan Phase 1 (A-5, A-13, A-14, A-21). TENTATIVE holds inventory until
   // optionDate, then the option-expiry job (and the lazy sweep on read) releases it:
   // CANCELLED with cancellationReasonCode OPTION_EXPIRED. See src/lib/reservations/options.ts.
-  optionDate              DateTime?
-  confirmationRequestedAt DateTime?
-  confirmationNote        String?
-  confirmedAt             DateTime?
-  confirmedBy             String?
+  optionDate               DateTime?
+  confirmationRequestedAt  DateTime?
+  confirmationNote         String?
+  confirmedAt              DateTime?
+  confirmedBy              String?
   // Structured reason beside the free-text cancellationReason (OPTION_EXPIRED,
   // AGENT_CANCELLED, HOTEL_CANCELLED, or a code from the property's list).
-  cancellationReasonCode  String?
+  cancellationReasonCode   String?
   // The door it came through: DESK | WEBSITE | CHANNEL | AGENT_PORTAL | GROUP_PICKUP.
-  origin                  String    @default("DESK")
+  origin                   String               @default("DESK")
   // Overflow (Agent Portal plan A-8, Phase 2): accommodated at a partner hotel because the
   // house is full. Sits in the pseudo room type OVF, is charged normally, but gets no
   // Green Tax and no registration number here and is not counted in occupancy.
-  isOverflow              Boolean   @default(false)
-  overflowHotelName       String?
-  overflowNote            String?
+  isOverflow               Boolean              @default(false)
+  overflowHotelName        String?
+  overflowNote             String?
   // Agent bookings (Agent Portal plan §4): the package name, the agent's own file number,
   // and the portal login that entered it (AgentUser.id; a plain id, the login can be removed).
-  packageName             String?
-  agentReference          String?
-  agentUserId             String?
+  packageName              String?
+  agentReference           String?
+  agentUserId              String?
   // The agent's reference for this booking (Agent Portal plan §9: unguessable, B-11 pattern;
   // never the sequential confirmation number alone) and how many times the agent has
   // generated its confirmation (each re-issue is a new version number).
@@ -1510,8 +1514,8 @@ model Reservation {
   // the Source at booking. Decides whether commission is netted on the agent's invoice or
   // accrued as payable to the agent (AgentCommission).
   settlementMode           String?
-  agentRef                 String?  @unique
-  agentConfirmationVersion Int      @default(0)
+  agentRef                 String?              @unique
+  agentConfirmationVersion Int                  @default(0)
   agentChangeRequests      AgentChangeRequest[]
 
   assignments                  RoomAssignment[]
@@ -2271,8 +2275,8 @@ model PropertySettings {
   // in, then marked at the next audit; MANUAL = never automatically — the desk marks it.
   // Tentative bookings (Agent Portal plan A-14): an option runs to arrival - this many days
   // (or the block's cutoff); a booking made after that gets shortOptionHours.
-  optionDaysBeforeArrival Int @default(30)
-  shortOptionHours        Int @default(48)
+  optionDaysBeforeArrival Int     @default(30)
+  shortOptionHours        Int     @default(48)
   // Most overflow bookings accepted for one night (A-8); null = no cap.
   maxOverflowPerNight     Int?
   // Agent portal (Agent Portal plan A-25, Phase 5): on or off for this property, how many
@@ -2572,22 +2576,22 @@ model GroupBlock {
   // (rolling release, beside the one-date cutoff). Elasticity: how far a pickup may go past
   // the approved slot (extra rooms per night, extra nights before/after); all 0 = hard edges.
   sourceProfileId        String?
-  sourceProfile          Profile? @relation("GroupBlockSource", fields: [sourceProfileId], references: [upid])
+  sourceProfile          Profile?               @relation("GroupBlockSource", fields: [sourceProfileId], references: [upid])
   // The block's Travel Agent or Company (owner, 2026-11-13). Like the Source, every reservation
   // in the block carries it and cannot change it while it is set on the block.
   travelAgentId          String?
-  travelAgent            Profile? @relation("GroupBlockTravelAgent", fields: [travelAgentId], references: [upid])
-  origin                 String   @default("DESK")
+  travelAgent            Profile?               @relation("GroupBlockTravelAgent", fields: [travelAgentId], references: [upid])
+  origin                 String                 @default("DESK")
   requestedByAgentUserId String?
   requestNote            String?
-  isOverflowRequest      Boolean  @default(false)
+  isOverflowRequest      Boolean                @default(false)
   decisionReason         String?
   decidedBy              String?
   decidedAt              DateTime?
   releaseDays            Int?
-  elasticRooms           Int      @default(0)
-  elasticNightsBefore    Int      @default(0)
-  elasticNightsAfter     Int      @default(0)
+  elasticRooms           Int                    @default(0)
+  elasticNightsBefore    Int                    @default(0)
+  elasticNightsAfter     Int                    @default(0)
   checkpoints            GroupBlockCheckpoint[]
 
   // Optional Travel Agent / Corporate credit account the block's master bill settles to
@@ -2638,12 +2642,12 @@ model GroupBlockCheckpoint {
 // holds (quantity minus already-picked-up rooms of that type) are subtracted from
 // availability, so a block deducts from sellable inventory before pickups exist.
 model GroupBlockRoom {
-  id           String     @id @default(uuid())
-  groupBlockId String
-  groupBlock   GroupBlock @relation(fields: [groupBlockId], references: [id], onDelete: Cascade)
-  roomTypeId   String
-  roomType     RoomType   @relation(fields: [roomTypeId], references: [id])
-  quantity     Int        @default(0)
+  id                String     @id @default(uuid())
+  groupBlockId      String
+  groupBlock        GroupBlock @relation(fields: [groupBlockId], references: [id], onDelete: Cascade)
+  roomTypeId        String
+  roomType          RoomType   @relation(fields: [roomTypeId], references: [id])
+  quantity          Int        @default(0)
   // What a Source asked for, kept beside what was approved (Agent Portal plan Phase 4).
   requestedQuantity Int?
 
@@ -2743,9 +2747,54 @@ model GuestRegistration {
   businessDate   DateTime
   createdAt      DateTime    @default(now())
 
+  // MIRA (MGIS) API send state (src/lib/mira/sync.ts; DEV_LOG.md "MIRA guest registration"). Null until sent.
+  miraId         String? // MIRA's id for the record, returned on the first send
+  miraExternalId String? // the External Id last sent: our id, or id~N after a re-entry
+  miraStatus     String? // SENT | FAILED | INCOMPLETE
+  miraPayload    Json? // the GuestRequest last sent: resent only on a change, and resent to cancel
+  miraSentAt     DateTime?
+  miraError      String?
+
   @@unique([propertyId, year, registrationNo])
   @@unique([reservationId, profileId])
   @@index([profileId])
+}
+
+// A property's connection to MIRA's MGIS Taxpayer Integration API (owner, 2026-12-22: we push
+// to MIRA with the API key MIRA issues to the establishment). src/lib/mira/api.ts, sync.ts.
+model MiraConnection {
+  id              String    @id @default(uuid())
+  propertyId      String    @unique
+  property        Property  @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  baseUrl         String    @default("https://api-uat.mgis.gov.mv")
+  apiKey          String? // encrypted at rest (secret-crypto); never returned to the browser
+  autoSend        Boolean   @default(false) // the mira-guest-sync job sends new and changed registrations
+  // Only stays that check out on or after this date are sent (no backfill of older history).
+  sendFrom        DateTime?
+  lastTestAt      DateTime?
+  lastTestOk      Boolean?
+  lastTestMessage String?
+  lastSyncAt      DateTime?
+  lastSyncSummary String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+}
+
+// A MIRA record to cancel (cancelRegistration: true): a registration removed in the Hub, or
+// the old record after a name or ID number change. Retried by the sync until it goes through.
+model MiraCancellation {
+  id         String    @id @default(uuid())
+  propertyId String
+  property   Property  @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  miraId     String?
+  externalId String
+  payload    Json // the GuestRequest last sent, resent with cancelRegistration: true
+  attempts   Int       @default(0)
+  lastError  String?
+  doneAt     DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([propertyId, doneAt])
 }
 
 // A month's Green Tax sheet marked as submitted to MIRA. Once filed, no registration
@@ -4812,18 +4861,18 @@ model TransportBooking {
 // tenant, so they land on the row with no enterprise. Kept 8 days, then pruned.
 // No foreign keys on purpose: a metrics row must never block deleting an enterprise.
 model DbMetricRollup {
-  id           String   @id @default(uuid())
-  bucketStart  DateTime
+  id             String   @id @default(uuid())
+  bucketStart    DateTime
   // Null: work with no signed-in tenant (sign-in, public pages, jobs, Osta itself).
-  enterpriseId String?
-  propertyId   String?
-  ops          Int      @default(0)
-  totalMs      Float    @default(0)
-  maxMs        Float    @default(0)
+  enterpriseId   String?
+  propertyId     String?
+  ops            Int      @default(0)
+  totalMs        Float    @default(0)
+  maxMs          Float    @default(0)
   // Operation counts per latency band; band edges are LATENCY_EDGES_MS in db-rollups.ts.
-  latencyHist  Int[]
-  engineErrors   Int    @default(0)
-  engineWarnings Int    @default(0)
+  latencyHist    Int[]
+  engineErrors   Int      @default(0)
+  engineWarnings Int      @default(0)
 
   @@index([bucketStart])
   @@index([enterpriseId, bucketStart])
@@ -4918,26 +4967,26 @@ model NotificationPreference {
 // an /api/agent route. Invite and reset tokens are hashed, single-use and short-lived.
 // ---------------------------------------------------------------------------
 model AgentUser {
-  id                 String    @id @default(uuid())
-  enterpriseId       String
-  sourceProfileId    String
-  sourceProfile      Profile   @relation(fields: [sourceProfileId], references: [upid], onDelete: Cascade)
-  email              String
-  name               String
-  passwordHash       String?
+  id              String         @id @default(uuid())
+  enterpriseId    String
+  sourceProfileId String
+  sourceProfile   Profile        @relation(fields: [sourceProfileId], references: [upid], onDelete: Cascade)
+  email           String
+  name            String
+  passwordHash    String?
   // INVITED (no password yet) | ACTIVE | SUSPENDED
-  status             String    @default("INVITED")
-  inviteTokenHash    String?   @unique
-  inviteExpiresAt    DateTime?
-  resetTokenHash     String?   @unique
-  resetExpiresAt     DateTime?
-  failedLogins       Int       @default(0)
-  lockedUntil        DateTime?
-  lastLoginAt        DateTime?
-  createdByUserId    String?
-  createdAt          DateTime  @default(now())
-  updatedAt          DateTime  @updatedAt
-  sessions           AgentSession[]
+  status          String         @default("INVITED")
+  inviteTokenHash String?        @unique
+  inviteExpiresAt DateTime?
+  resetTokenHash  String?        @unique
+  resetExpiresAt  DateTime?
+  failedLogins    Int            @default(0)
+  lockedUntil     DateTime?
+  lastLoginAt     DateTime?
+  createdByUserId String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  sessions        AgentSession[]
 
   @@unique([enterpriseId, email])
   @@index([sourceProfileId])
@@ -5006,7 +5055,7 @@ model AgentIdempotency {
 //   PAID     — paid out (payoutId) or offset against the agent's invoices
 //   REVERSED — the check-out was reversed; a PAID row reversed becomes a negative ACCRUED row
 model AgentCommission {
-  id            String    @id @default(uuid())
+  id            String                 @id @default(uuid())
   propertyId    String
   profileId     String
   reservationId String
@@ -5016,13 +5065,13 @@ model AgentCommission {
   rate          Float
   amount        Float
   mode          String
-  status        String    @default("ACCRUED")
+  status        String                 @default("ACCRUED")
   payoutId      String?
   payout        AgentCommissionPayout? @relation(fields: [payoutId], references: [id])
   businessDate  DateTime
   note          String?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
 
   @@index([propertyId, status])
   @@index([profileId, status])
@@ -5031,7 +5080,7 @@ model AgentCommission {
 
 // A payout or offset of approved commission to one agent (Agent Portal plan A-19).
 model AgentCommissionPayout {
-  id              String   @id @default(uuid())
+  id              String            @id @default(uuid())
   propertyId      String
   profileId       String
   total           Float
@@ -5040,7 +5089,7 @@ model AgentCommissionPayout {
   reference       String?
   paidAt          DateTime
   createdByUserId String
-  createdAt       DateTime @default(now())
+  createdAt       DateTime          @default(now())
   commissions     AgentCommission[]
 
   @@index([propertyId, profileId])

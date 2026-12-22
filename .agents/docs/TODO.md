@@ -21,6 +21,15 @@ Plan: [NOTIFICATIONS_PLAN.md](NOTIFICATIONS_PLAN.md).
 - [ ] Production needs the three `VAPID_*` variables in the VPS `.env`; until then the phone
   toggle is hidden.
 
+### MIRA guest registration (9.12.0)
+
+Dev log: "MIRA guest registration".
+
+- [ ] Test M5 against MGIS UAT with a real key: confirm the visa category ids are the Green Tax
+  categories ("Test connection" shows MIRA's list), that bulk results carry `externalId`, and
+  how a cancellation answers. Then the live address from MIRA.
+- [ ] Cron must call `/api/jobs/run` often enough for MGIS's 24-hour rule (job `mira-guest-sync`).
+
 ### Marketing site migration — not started
 
 Plan: [MARKETING_SITE_MIGRATION_PLAN.md](MARKETING_SITE_MIGRATION_PLAN.md). The four marketing
@@ -117,7 +126,7 @@ checks and the quote.
   environment.
 - [ ] Deferred by the owner: a per-transaction tax inclusive/exclusive override (the property
   level toggle exists). Do not build unless asked.
-- [ ] Green Tax: the profile form uses exemption age 2 for its automatic tick; posting uses the
+- [ ] Green Tax: the profile form uses exemption age 2 for its category 4 hint; posting uses the
   property's `greenTaxExemptAge`. They differ only if a property changes the age.
 - [ ] Green Tax: Booking API quotes assume every guest pays; Night Audit posts per person, so the
   folio can be lower than the quote.

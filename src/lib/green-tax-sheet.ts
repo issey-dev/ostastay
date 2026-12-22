@@ -1,11 +1,9 @@
-import { isMaldivianNationality } from "@/lib/countries";
-
 // MIRA Green Tax information sheet (template "GRTInfoSheet25.1") — the rules that turn a
 // GuestRegistration into one row of the government submission. Pure functions, shared by
 // the Green Tax Report and its Excel export (src/lib/reports/render/green-tax-xlsx.ts).
 
 // The only Booking Method entries MIRA accepts (mandatory column). Picked per
-// COMPANY/TRAVEL_AGENT profile (Profile.bookingMethod); a booking without an agent is FIT.
+// COMPANY/TRAVEL_AGENT/SOURCE profile (Profile.bookingMethod); see bookingMethodFor.
 export const BOOKING_METHODS = [
   "Foreign tour operator",
   "Local tour operator",
@@ -20,14 +18,6 @@ export function isBookingMethod(v: unknown): v is BookingMethod {
   return typeof v === "string" && (BOOKING_METHODS as readonly string[]).includes(v);
 }
 
-// Guest category codes on the sheet.
-export const GREEN_TAX_CATEGORY = {
-  NORMAL: 1,
-  MALDIVIAN: 2,
-  PERMIT_HOLDER: 3,
-  INFANT: 4,
-} as const;
-
 // Whole years between dateOfBirth and `on` (UTC calendar dates).
 export function ageOn(dateOfBirth: Date, on: Date): number {
   let age = on.getUTCFullYear() - dateOfBirth.getUTCFullYear();
@@ -36,27 +26,27 @@ export function ageOn(dateOfBirth: Date, on: Date): number {
   return age;
 }
 
-// Category for one guest: infant (under the exempt age at check-in) → 4, Maldivian
-// nationality → 2, work-permit holder → 3, everyone else → 1. Checked in that order, so
-// a Maldivian infant is reported as an infant.
-export function greenTaxCategory(guest: {
-  dateOfBirth: Date | null;
-  nationality: string | null;
-  isWorkPermitHolder: boolean;
-  checkInDate: Date;
-  infantAge: number;
-}): number {
-  if (guest.dateOfBirth && ageOn(guest.dateOfBirth, guest.checkInDate) < guest.infantAge) return GREEN_TAX_CATEGORY.INFANT;
-  if (isMaldivianNationality(guest.nationality)) return GREEN_TAX_CATEGORY.MALDIVIAN;
-  if (guest.isWorkPermitHolder) return GREEN_TAX_CATEGORY.PERMIT_HOLDER;
-  return GREEN_TAX_CATEGORY.NORMAL;
-}
+// MIRA's id for each Booking Method (bookingMethodsId on its API).
+export const BOOKING_METHOD_IDS: Record<BookingMethod, number> = {
+  "Foreign tour operator": 1,
+  "Local tour operator": 2,
+  "Direct booking": 3,
+  FIT: 4,
+  "Online travel agent": 5,
+};
 
-// The reservation's Booking Method: its travel agent's, or FIT with no agent. An agent
-// whose profile has no method set yields null — the report flags it rather than guess.
-export function bookingMethodFor(travelAgent: { bookingMethod: string | null } | null): string | null {
-  if (!travelAgent) return DEFAULT_BOOKING_METHOD;
-  return isBookingMethod(travelAgent.bookingMethod) ? travelAgent.bookingMethod : null;
+// The reservation's Booking Method (owner, 2026-12-21): its travel agent's; if the agent has
+// none (or there is no agent), its source profile's; with neither profile on the booking,
+// FIT. A booking whose agent/source profiles carry no method yields null — the report flags
+// it rather than guess.
+export function bookingMethodFor(
+  travelAgent: { bookingMethod: string | null } | null,
+  source?: { bookingMethod: string | null } | null
+): string | null {
+  if (travelAgent && isBookingMethod(travelAgent.bookingMethod)) return travelAgent.bookingMethod;
+  if (source && isBookingMethod(source.bookingMethod)) return source.bookingMethod;
+  if (!travelAgent && !source) return DEFAULT_BOOKING_METHOD;
+  return null;
 }
 
 // "LASTNAME FIRSTNAME MIDDLENAME", upper-case — the sheet's name convention.

@@ -12,6 +12,7 @@ import {
 } from '@/lib/scope'
 import { logActivity } from '@/lib/activity-log'
 import { isPropertyListCategory } from '@/lib/system-code-scope'
+import { FIXED_GUEST_LIST_CATEGORIES } from '@/lib/guest-lists'
 
 // Dropdown list options. A category is either a PROPERTY list (each property its own —
 // needs ?propertyId= / body propertyId, and is Property Setup for that property) or an
@@ -81,6 +82,10 @@ export async function POST(request: Request) {
 
     if (!category || !code || !value) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 })
+    }
+    // Title, Gender and ID type are fixed lists (src/lib/guest-lists.ts), not configurable.
+    if ((FIXED_GUEST_LIST_CATEGORIES as readonly string[]).includes(category)) {
+      return NextResponse.json({ error: `${category} is a fixed list and cannot be changed` }, { status: 400 })
     }
 
     // A property list is always one property's; an enterprise list never is.
