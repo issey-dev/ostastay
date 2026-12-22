@@ -6,7 +6,7 @@ import { CountryFlag } from "@/components/ui/country-flag"
 import { alpha2For } from "@/lib/countries"
 import { buildNationalities, countryLabel, nationalityLabel, type NationalityOption, type NationalityOverride } from "@/lib/nationalities"
 
-// The one picker for every nationality and country field — the master ISO 3166-1 list with
+// The one picker for every nationality and country field — the master list (MIRA's) with
 // flags (src/lib/countries.ts), plus the enterprise's own renames and additions
 // (src/lib/nationalities.ts). Stores the code; searches the nationality, the country name
 // and both ISO codes, so "MDV", "Maldives" and "Maldivian" all find the same entry.
@@ -85,7 +85,7 @@ export function NationalitySelect({
         value: o.code,
         label: byLabel(o),
         icon: <FlagSlot code={o.code} />,
-        keywords: [o.nationality, o.country, o.code, o.alpha3].filter(Boolean).join(" "),
+        keywords: [o.nationality, o.country, o.code, o.alpha3, ...o.aliases].filter(Boolean).join(" "),
       }))
   }, [list, mode])
 

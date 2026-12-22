@@ -40,7 +40,7 @@ describe("Reporting engine — Revenue / Financial / Housekeeping", () => {
     const method = await prisma.paymentMethod.create({ data: { enterpriseId, propertyId, name: "Cash", type: "CASH" } });
     const guest = await prisma.profile.create({
       data: {
-        enterpriseId, profileType: "GUEST", firstName: "Nat", lastName: "Ional", nationality: "GB", dateOfBirth: D(1990, 3, 4),
+        enterpriseId, profileType: "GUEST", firstName: "Nat", lastName: "Ional", nationality: "GB", dateOfBirth: D(1990, 3, 4), title: "MR", gender: "M",
         documents: { create: { documentType: "PASSPORT", documentNumber: "P1234567", isPrimary: true } },
       },
     });
@@ -101,12 +101,12 @@ describe("Reporting engine — Revenue / Financial / Housekeeping", () => {
     expect((res.rows![0].checkOutDate as Date).toISOString()).toBe(D(2026, 7, 12).toISOString());
   });
 
-  it("Green Tax categories: infant 4, Maldivian 2, work permit 3, the agent's booking method", async () => {
+  it("Green Tax categories: infant 4, Maldivian 2, not subject 3, the agent's then source's booking method", async () => {
     const mk = (firstName: string, extra: Record<string, unknown>) =>
       prisma.profile.create({ data: { enterpriseId, profileType: "GUEST", firstName, lastName: "Cat", ...extra } });
     const infant = await mk("Baby", { dateOfBirth: D(2025, 0, 1), nationality: "MV" });
     const local = await mk("Local", { nationality: "MV" });
-    const permit = await mk("Worker", { nationality: "IN", documents: { create: { documentType: "PASSPORT", documentNumber: "W1", isWorkPermit: true } } });
+    const permit = await mk("Worker", { nationality: "IN", greenTaxCategory: 3 });
     for (const [i, p] of [infant, local, permit].entries()) {
       await prisma.guestRegistration.create({ data: { propertyId, reservationId, profileId: p.upid, registrationNo: 10 + i, year: 2026, businessDate: BIZ } });
     }
@@ -117,6 +117,10 @@ describe("Reporting engine — Revenue / Financial / Housekeeping", () => {
     expect(bookingMethodFor(null)).toBe("FIT");
     expect(bookingMethodFor({ bookingMethod: "Online travel agent" })).toBe("Online travel agent");
     expect(bookingMethodFor({ bookingMethod: null })).toBeNull(); // agent without a method is flagged, not guessed
+    // Owner, 2026-12-21: the source's method when the agent has none.
+    expect(bookingMethodFor({ bookingMethod: null }, { bookingMethod: "Local tour operator" })).toBe("Local tour operator");
+    expect(bookingMethodFor({ bookingMethod: "FIT" }, { bookingMethod: "Local tour operator" })).toBe("FIT");
+    expect(bookingMethodFor(null, { bookingMethod: "Direct booking" })).toBe("Direct booking");
   });
 
   it("Missing Profile Information flags skipped Reg Nos, missing profile data and an unset booking method", async () => {
@@ -124,7 +128,7 @@ describe("Reporting engine — Revenue / Financial / Housekeeping", () => {
     const res = await run("fin-green-tax-missing", { range: { from: BIZ, to: BIZ } });
     const byLabel = (prefix: string) => res.groups!.find((g) => g.label.startsWith(prefix))?.rows ?? [];
     expect(byLabel("High").map((r) => r.regNo)).toEqual([2, 3, 4, 5, 6, 7, 8, 9]);
-    expect(byLabel("Medium")).toHaveLength(0); // the booked guest has ID, DOB and nationality
+    expect(byLabel("Medium")).toHaveLength(0); // the booked guest has ID, DOB, nationality, title and gender
     expect(byLabel("Low")).toHaveLength(0); // no travel agent → FIT, nothing to set
 
     // Attach a travel agent with no Booking Method, and add an accompanying guest with no
@@ -135,7 +139,7 @@ describe("Reporting engine — Revenue / Financial / Housekeeping", () => {
     const after = await run("fin-green-tax-missing", { range: { from: BIZ, to: BIZ } });
     const g = (prefix: string) => after.groups!.find((x) => x.label.startsWith(prefix))?.rows ?? [];
     expect(g("High").find((r) => r.guest === "ONE PLUS")?.issue).toBe("No Reg No assigned");
-    expect(g("Medium").find((r) => r.guest === "ONE PLUS")?.issue).toBe("Missing Identification No., Date of birth, Nationality");
+    expect(g("Medium").find((r) => r.guest === "ONE PLUS")?.issue).toBe("Missing Identification No., Date of birth, Nationality, Title, Gender");
     expect(g("Low").map((r) => r.travelAgent)).toEqual(["Blue Atoll Tours", "Blue Atoll Tours"]);
     await prisma.reservation.update({ where: { id: reservationId }, data: { travelAgentId: null, accompanyingGuests: { deleteMany: {} } } });
   });

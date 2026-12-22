@@ -3,6 +3,8 @@ import { prisma } from "@/lib/db";
 import { requireSession, requirePermission, assertPropertyAccess, toErrorResponse } from "@/lib/scope";
 import { logActivity } from "@/lib/activity-log";
 import { alpha2For } from "@/lib/countries";
+import { normalizeGender, normalizeIdType } from "@/lib/guest-lists";
+import { storedGreenTaxCategory } from "@/lib/green-tax-exemption";
 
 // Profiles store the ISO 3166-1 alpha-2 code (src/lib/countries.ts). A slot filled with the
 // picker already holds one; an older free-text answer ("British", "Maldives") is matched
@@ -62,7 +64,8 @@ export async function POST(
             lastName: slot.lastName,
             dateOfBirth: slot.dateOfBirth,
             nationality: slot.nationality,
-            gender: slot.gender,
+            greenTaxCategory: storedGreenTaxCategory(1, slot.nationality),
+            gender: normalizeGender(slot.gender),
             originPropertyId: reservation.propertyId,
             ...(slot.email && { communications: { create: [{ type: "EMAIL", value: slot.email, isPrimary: true }] } }),
             ...(slot.mobile && { communications: { create: [{ type: "MOBILE", value: slot.mobile, isPrimary: true }] } }),
@@ -74,7 +77,7 @@ export async function POST(
                 documents: {
                   create: [
                     {
-                      documentType: slot.documentType,
+                      documentType: normalizeIdType(slot.documentType) ?? "OTHER",
                       documentNumber: slot.documentNumber,
                       issuingCountry: slot.issuingCountry,
                       issueDate: slot.documentIssueDate,
@@ -105,8 +108,11 @@ export async function POST(
               ...(!slot.isPrimary && slot.middleName && { middleName: slot.middleName }),
               ...(!slot.isPrimary && slot.lastName && { lastName: slot.lastName }),
               ...(slot.dateOfBirth && { dateOfBirth: slot.dateOfBirth }),
-              ...(slot.nationality && { nationality: toCountryCode(slot.nationality) }),
-              ...(slot.gender && { gender: slot.gender }),
+              ...(slot.nationality && {
+                nationality: toCountryCode(slot.nationality),
+                greenTaxCategory: storedGreenTaxCategory(profile.greenTaxCategory, toCountryCode(slot.nationality)),
+              }),
+              ...(normalizeGender(slot.gender) && { gender: normalizeGender(slot.gender) }),
             },
           });
         }
@@ -141,7 +147,7 @@ export async function POST(
           // Upsert, not create — a returning guest re-submitting the same passport would
           // otherwise throw on the existing @@unique([upid, documentType, documentNumber]).
           await tx.profileDocument.upsert({
-            where: { upid_documentType_documentNumber: { upid: profileUpid, documentType: slot.documentType, documentNumber: slot.documentNumber } },
+            where: { upid_documentType_documentNumber: { upid: profileUpid, documentType: normalizeIdType(slot.documentType) ?? "OTHER", documentNumber: slot.documentNumber } },
             // Only overwrite fields the resubmission actually provided — a blank field on
             // a second pass (e.g. after reopen) must never null out a value already on the
             // document record.
@@ -153,7 +159,7 @@ export async function POST(
             },
             create: {
               upid: profileUpid,
-              documentType: slot.documentType,
+              documentType: normalizeIdType(slot.documentType) ?? "OTHER",
               documentNumber: slot.documentNumber,
               issuingCountry: slot.issuingCountry ? toCountryCode(slot.issuingCountry) : slot.issuingCountry,
               issueDate: slot.documentIssueDate,

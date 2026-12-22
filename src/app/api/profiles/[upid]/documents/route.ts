@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireSession, requirePermission, assertProfileAccess, toErrorResponse } from "@/lib/scope";
+import { normalizeIdType } from "@/lib/guest-lists";
 
 export async function GET(
   request: Request,
@@ -49,12 +50,12 @@ export async function POST(
     const document = await prisma.profileDocument.create({
       data: {
         upid,
-        documentType: body.documentType,
+        // Fixed list (src/lib/guest-lists.ts); an unknown type is stored as OTHER.
+        documentType: normalizeIdType(body.documentType) ?? "OTHER",
         documentNumber: body.documentNumber,
         issuingCountry: body.issuingCountry || null,
         expiryDate: body.expiryDate ? new Date(body.expiryDate) : null,
         isPrimary,
-        isWorkPermit: !!body.isWorkPermit,
       },
     });
     return NextResponse.json(document, { status: 201 });

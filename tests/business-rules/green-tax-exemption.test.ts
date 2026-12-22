@@ -1,15 +1,17 @@
 import { describe, it, expect } from "vitest";
-import { autoExemptReason, greenTaxExemptReason, greenTaxPax, isMaldivian, type GreenTaxGuest } from "@/lib/green-tax-exemption";
-import { greenTaxCategory, GREEN_TAX_CATEGORY } from "@/lib/green-tax-sheet";
+import {
+  GREEN_TAX_CATEGORY, greenTaxCategoryOn, greenTaxExemptReason, greenTaxPax, isMaldivian, storedGreenTaxCategory, type GreenTaxGuest,
+} from "@/lib/green-tax-exemption";
 import { computeGeneratedAmounts } from "@/lib/posting/run-generates";
 
-// Owner, 2026-09-25 (DECISIONS "Green Tax per guest"): exempt when under 2, Maldivian, a
-// work-permit holder, or ticked by hand, and Green Tax is worked out per person, so one
-// exempt guest on a booking does not exempt the rest.
+// Owner, 2026-09-25 and 2026-12-21 (DECISIONS "Green Tax per guest", "MIRA guest
+// registration"): exempt when under 2 (category 4, worked out), Maldivian (2) or not subject
+// (3, stored), and Green Tax is worked out per person, so one exempt guest on a booking does
+// not exempt the rest.
 
 const CHECK_IN = new Date(Date.UTC(2026, 8, 25));
 const guest = (g: Partial<GreenTaxGuest> = {}): GreenTaxGuest => ({
-  dateOfBirth: null, nationality: null, greenTaxExempt: false, documents: [], ...g,
+  dateOfBirth: null, nationality: null, greenTaxCategory: 1, ...g,
 });
 
 describe("Green Tax exemption per guest", () => {
@@ -19,19 +21,30 @@ describe("Green Tax exemption per guest", () => {
   });
 
   it("an infant is under the exempt age at check-in", () => {
-    expect(autoExemptReason(guest({ dateOfBirth: new Date(Date.UTC(2024, 8, 26)) }), CHECK_IN, 2)).toBe("INFANT"); // a day short of 2
-    expect(autoExemptReason(guest({ dateOfBirth: new Date(Date.UTC(2024, 8, 25)) }), CHECK_IN, 2)).toBe(null); // turns 2 on check-in
-    expect(autoExemptReason(guest({ dateOfBirth: null }), CHECK_IN, 2)).toBe(null); // unknown: not assumed
+    expect(greenTaxExemptReason(guest({ dateOfBirth: new Date(Date.UTC(2024, 8, 26)) }), CHECK_IN, 2)).toBe("INFANT"); // a day short of 2
+    expect(greenTaxExemptReason(guest({ dateOfBirth: new Date(Date.UTC(2024, 8, 25)) }), CHECK_IN, 2)).toBe(null); // turns 2 on check-in
+    expect(greenTaxExemptReason(guest({ dateOfBirth: null }), CHECK_IN, 2)).toBe(null); // unknown: not assumed
   });
 
-  it("Maldivian, work permit and the manual tick each exempt; reasons follow the sheet's order", () => {
-    expect(greenTaxExemptReason(guest({ nationality: "MV" }), CHECK_IN, 2)).toBe("MALDIVIAN");
-    expect(greenTaxExemptReason(guest({ documents: [{ isWorkPermit: false }, { isWorkPermit: true }] }), CHECK_IN, 2)).toBe("WORK_PERMIT");
-    expect(greenTaxExemptReason(guest({ greenTaxExempt: true }), CHECK_IN, 2)).toBe("MANUAL");
+  it("Maldivian and category 3 exempt; 4 is worked out and overrides the stored category", () => {
+    expect(greenTaxExemptReason(guest({ nationality: "MV" }), CHECK_IN, 2)).toBe("MALDIVIAN"); // even if stored as 1
+    expect(greenTaxExemptReason(guest({ greenTaxCategory: 2, nationality: "MV" }), CHECK_IN, 2)).toBe("MALDIVIAN");
+    expect(greenTaxExemptReason(guest({ greenTaxCategory: 3 }), CHECK_IN, 2)).toBe("NOT_SUBJECT");
     expect(greenTaxExemptReason(guest(), CHECK_IN, 2)).toBe(null);
     // A Maldivian infant is an infant, as on the MIRA sheet.
-    expect(greenTaxExemptReason(guest({ nationality: "MV", dateOfBirth: new Date(Date.UTC(2026, 0, 1)) }), CHECK_IN, 2)).toBe("INFANT");
-    expect(greenTaxCategory({ dateOfBirth: null, nationality: "Maldivian", isWorkPermitHolder: false, checkInDate: CHECK_IN, infantAge: 2 })).toBe(GREEN_TAX_CATEGORY.MALDIVIAN);
+    expect(greenTaxCategoryOn(guest({ nationality: "MV", dateOfBirth: new Date(Date.UTC(2026, 0, 1)) }), CHECK_IN, 2)).toBe(GREEN_TAX_CATEGORY.INFANT);
+    expect(greenTaxCategoryOn(guest({ greenTaxCategory: 3, dateOfBirth: new Date(Date.UTC(2026, 0, 1)) }), CHECK_IN, 2)).toBe(4);
+    expect(greenTaxCategoryOn(guest({ nationality: "Maldivian" }), CHECK_IN, 2)).toBe(GREEN_TAX_CATEGORY.MALDIVIAN);
+  });
+
+  it("the stored category: 2 only and always for a Maldivian, otherwise 1 or 3", () => {
+    expect(storedGreenTaxCategory(1, "MV")).toBe(2);
+    expect(storedGreenTaxCategory(3, "MV")).toBe(2);
+    expect(storedGreenTaxCategory(2, "GB")).toBe(1); // 2 without the nationality falls back
+    expect(storedGreenTaxCategory(3, "GB")).toBe(3);
+    expect(storedGreenTaxCategory("3", null)).toBe(3);
+    expect(storedGreenTaxCategory(4, null)).toBe(1); // 4 is never stored
+    expect(storedGreenTaxCategory(undefined, null)).toBe(1);
   });
 
   it("takes only the exempt named guests off the head count", () => {
@@ -41,7 +54,7 @@ describe("Green Tax exemption per guest", () => {
     // A Maldivian adult with a foreign adult and a child: one adult comes off.
     expect(greenTaxPax(res, [guest({ upid: "a" }), guest({ upid: "b", nationality: "MV" })], 2)).toMatchObject({ adults: 1, children: 1 });
     // An exempt minor comes off the children.
-    expect(greenTaxPax(res, [guest({ upid: "c", greenTaxExempt: true, dateOfBirth: new Date(Date.UTC(2016, 0, 1)) })], 2)).toMatchObject({ adults: 2, children: 0 });
+    expect(greenTaxPax(res, [guest({ upid: "c", greenTaxCategory: 3, dateOfBirth: new Date(Date.UTC(2016, 0, 1)) })], 2)).toMatchObject({ adults: 2, children: 0 });
     // The same person listed twice (primary AND accompanying) counts once.
     expect(greenTaxPax(res, [guest({ upid: "a", nationality: "MV" }), guest({ upid: "a", nationality: "MV" })], 2)).toMatchObject({ adults: 1, children: 1 });
     // Everyone exempt: nothing to pay, never negative.

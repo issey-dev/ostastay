@@ -17,17 +17,17 @@ const generateProfiles = (enterpriseId: string) => {
     { firstName: "Patricia", lastName: "Rodriguez", title: "MS", gender: "F", dob: new Date("1990-07-11"), country: "ES" },
     { firstName: "Jennifer", lastName: "Wilson", title: "MRS", gender: "F", dob: new Date("1978-04-05"), country: "GB" },
     { firstName: "Linda", lastName: "Anderson", title: "MS", gender: "F", dob: new Date("1986-01-20"), country: "CA" },
-    { firstName: "Elizabeth", lastName: "Taylor", title: "DR", gender: "F", dob: new Date("1972-10-18"), country: "AU" },
+    { firstName: "Elizabeth", lastName: "Taylor", title: "MRS", gender: "F", dob: new Date("1972-10-18"), country: "AU" },
     { firstName: "Barbara", lastName: "Thomas", title: "MRS", gender: "F", dob: new Date("1993-08-08"), country: "US" },
     { firstName: "Susan", lastName: "Moore", title: "MS", gender: "F", dob: new Date("1989-12-01"), country: "GB" },
   ]
   const kids = [
-    { firstName: "Tommy", lastName: "Smith", title: "MSTR", gender: "M", dob: new Date("2015-05-20"), country: "US" },
-    { firstName: "Sarah", lastName: "Johnson", title: "MISS", gender: "F", dob: new Date("2018-09-12"), country: "GB" },
-    { firstName: "Kevin", lastName: "Williams", title: "MSTR", gender: "M", dob: new Date("2020-01-30"), country: "AU" },
-    { firstName: "Emily", lastName: "Jones", title: "MISS", gender: "F", dob: new Date("2012-11-15"), country: "CA" },
-    { firstName: "Daniel", lastName: "Garcia", title: "MSTR", gender: "M", dob: new Date("2017-07-22"), country: "ES" },
-    { firstName: "Jessica", lastName: "Davis", title: "MISS", gender: "F", dob: new Date("2019-04-10"), country: "US" },
+    { firstName: "Tommy", lastName: "Smith", title: "MR", gender: "M", dob: new Date("2015-05-20"), country: "US" },
+    { firstName: "Sarah", lastName: "Johnson", title: "MS", gender: "F", dob: new Date("2018-09-12"), country: "GB" },
+    { firstName: "Kevin", lastName: "Williams", title: "MR", gender: "M", dob: new Date("2020-01-30"), country: "AU" },
+    { firstName: "Emily", lastName: "Jones", title: "MS", gender: "F", dob: new Date("2012-11-15"), country: "CA" },
+    { firstName: "Daniel", lastName: "Garcia", title: "MR", gender: "M", dob: new Date("2017-07-22"), country: "ES" },
+    { firstName: "Jessica", lastName: "Davis", title: "MS", gender: "F", dob: new Date("2019-04-10"), country: "US" },
   ]
 
   const profiles = [...adultMales, ...adultFemales, ...kids]

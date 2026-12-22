@@ -5,6 +5,8 @@ import { prisma } from "@/lib/db";
 import { ProfileType, ProfileClassification } from "@/lib/enums";
 import { requireSession, requirePermission, toErrorResponse } from "@/lib/scope";
 import { isBookingMethod } from "@/lib/green-tax-sheet";
+import { storedGreenTaxCategory } from "@/lib/green-tax-exemption";
+import { genderForTitle, normalizeGender, normalizeTitle, normalizeIdType } from "@/lib/guest-lists";
 import { logActivity } from "@/lib/activity-log";
 
 const PROFILE_CHILD_INCLUDE = {
@@ -97,7 +99,7 @@ export async function POST(request: Request) {
         ...sourceFields,
         enterpriseId: ctx.enterpriseId,
         profileType: body.profileType as ProfileType || ProfileType.GUEST,
-        title: body.title,
+        title: normalizeTitle(body.title),
         firstName: body.firstName || "",
         middleName: body.middleName || null,
         lastName: body.lastName,
@@ -114,8 +116,10 @@ export async function POST(request: Request) {
         commissionRate: body.commissionRate ? parseFloat(body.commissionRate) : null,
         // MIRA Booking Method — only the fixed list is accepted; anything else clears it.
         bookingMethod: isBookingMethod(body.bookingMethod) ? body.bookingMethod : null,
-        greenTaxExempt: body.greenTaxExempt !== undefined ? body.greenTaxExempt : false,
-        gender: body.gender,
+        // Category 2 follows a Maldivian nationality; 4 is never stored (green-tax-exemption.ts).
+        greenTaxCategory: storedGreenTaxCategory(body.greenTaxCategory, body.nationality || null),
+        // Fixed lists; a gender left empty follows the title (Mr → Male, Mrs/Ms → Female).
+        gender: normalizeGender(body.gender) ?? genderForTitle(body.title),
         membershipNumber: body.membershipNumber,
         marketingOptIn: body.marketingOptIn !== undefined ? body.marketingOptIn : false,
         isIncognito: body.isIncognito !== undefined ? body.isIncognito : false,
@@ -151,7 +155,7 @@ export async function POST(request: Request) {
         ...(Array.isArray(body.documents) && body.documents.length > 0 && {
           documents: {
             create: body.documents.map((d: { documentType: string; documentNumber: string; issuingCountry?: string; expiryDate?: string; isPrimary?: boolean }) => ({
-              documentType: d.documentType,
+              documentType: normalizeIdType(d.documentType) ?? "OTHER",
               documentNumber: d.documentNumber,
               issuingCountry: d.issuingCountry || null,
               expiryDate: d.expiryDate ? new Date(d.expiryDate) : null,

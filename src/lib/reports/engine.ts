@@ -43,7 +43,7 @@ export function reportFilename(key: string, branding: ReportBranding, ext: strin
 // Render a report result to the requested format, returning the bytes plus the
 // HTTP content-type and a download filename.
 export async function renderReport(
-  def: Pick<ReportDef, "key" | "renderXlsx">,
+  def: Pick<ReportDef, "key" | "renderXlsx" | "renderCsv">,
   result: ReportResult,
   branding: ReportBranding,
   format: ReportFormat,
@@ -52,7 +52,7 @@ export async function renderReport(
   const { key } = def;
   const o: ExportOptions = { ...DEFAULT_EXPORT_OPTIONS, ...options };
   if (format === "csv") {
-    return { body: renderCsv(result, options), contentType: "text/csv; charset=utf-8", filename: reportFilename(key, branding, "csv") };
+    return { body: def.renderCsv ? def.renderCsv(result) : renderCsv(result, options), contentType: "text/csv; charset=utf-8", filename: reportFilename(key, branding, "csv") };
   }
   if (format === "txt") {
     return { body: renderDelimited(result, o), contentType: "text/plain; charset=utf-8", filename: reportFilename(key, branding, "txt") };
