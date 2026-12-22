@@ -82,7 +82,7 @@ export default function ChannelManager() {
           retried automatically once fixed. An <strong>Overbooking</strong> badge means
           more rooms were sold than you have. Resolve it before arrival, then <strong>Acknowledge</strong> it.
         </li>
-        <li><strong>Exchange Log</strong> records every message sent and received, for troubleshooting with Uppsolut.</li>
+        <li><strong>Exchange Log</strong> records every message sent and received, for troubleshooting with Uppsolut. A line with <code>ari.push.refused</code> gives the reason ZimmerStack did not take some of the prices or nights sent. A night whose price is refused is closed until its price is accepted.</li>
       </ul>
       <Pager href="/docs/configuration/property/channel-manager" />
     </>

@@ -212,6 +212,10 @@ describe("sending to ZimmerStack", () => {
     answer = (c) => ({ data: c.path === "/batches/b3" ? { status: "failed", pendingCells: 0, parkedCells: 1, lastError: "Rate too low for this plan" } : { status: "landed" } });
     await checkPendingPushes(enterpriseId);
     expect(await state()).toMatchObject({ state: "PARTIAL", refusedSummary: "Rate too low for this plan" });
+    // Seen in the exchange log too, once, on this property.
+    expect(await prisma.channelSyncLog.findMany({ where: { connectionId: h.connection.id, operation: "ari.push.refused" } })).toMatchObject([
+      { ok: false, propertyId: h.property.id, errorMessage: "Rate too low for this plan" },
+    ]);
   });
 
   it("one bad room or price does not hold back the others", async () => {

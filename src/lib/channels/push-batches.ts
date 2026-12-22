@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/db";
-import { getProviderContext, isRateLimitPaused } from "@/lib/channels/connection";
+import { getProviderContext, isRateLimitPaused, makeLogSink } from "@/lib/channels/connection";
 import type { PushCheck, PushOutcome } from "@/lib/channels/provider";
 import { getProvider } from "@/lib/channels/providers/registry";
 import { RETIRED_MESSAGE } from "@/lib/channels/providers/retired";
@@ -54,14 +54,19 @@ export async function checkPendingPushes(enterpriseId: string): Promise<PushChec
       check = { state: "FAILED", reason: `${provider.displayName} never confirmed this push` };
     }
 
+    const refused = check.state === "PARTIAL" ? check.refused : check.state === "FAILED" ? check.reason : null;
     await prisma.channelPushBatch.update({
       where: { id: batch.id },
-      data: {
-        state: check.state,
-        checkedAt: new Date(),
-        refusedSummary: check.state === "PARTIAL" ? check.refused : check.state === "FAILED" ? check.reason : null,
-      },
+      data: { state: check.state, checkedAt: new Date(), refusedSummary: refused },
     });
+    if (refused) {
+      // Every request of the push succeeded, so without this the exchange log would look clean.
+      const { connection } = batch;
+      await makeLogSink({ enterpriseId, propertyId: connection.propertyId, connectionId: connection.id, connectionName: connection.name })({
+        direction: "OUTBOUND", operation: "ari.push.refused", endpoint: "-", ok: false, httpStatus: null, latencyMs: 0,
+        requestSummary: `Push sent ${batch.sentAt.toISOString()}`, responseSummary: "", errorMessage: refused,
+      });
+    }
     results.push({ batchId: batch.id, connectionName: batch.connection.name, state: check.state });
   }
   return results;

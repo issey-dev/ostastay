@@ -9,7 +9,7 @@ safe auto-cancel vs flag (`inbound/reconcile.ts`, `pendingAction`), reservation-
 merged** 2026-12-22 (PR 110). **Phase 3 built** on `feat/channel-providers` (2026-12-22, not
 yet merged): see "Phase 3 as built". **Phase 4 built** on the same branch against their documented
 API; the run against the real sandbox still needs a test key: see "Phase 4 as built". **Phase 5
-built** on the same branch: see "Phase 5 as built". Phase 6 not started. All owner questions
+built** on the same branch: see "Phase 5 as built". Phase 6: see its runbook; waits for the merge. All owner questions
 answered 2026-11-23. Written 2026-11-23 against master @ 4200eb68 (v9.10.0).
 
 ## Goal
@@ -373,6 +373,48 @@ pull request (`feat/channel-providers`), merged once the whole setup is finished
 | **4. ZimmerStack provider (built; sandbox run waits for a test key)** | Client (Bearer key, `X-ZS-Property`, idempotency keys, pacing, `RateLimit` headers), payloads for availability/rates/restrictions with ranges + 1,000-update cap, batch check, catalog, OTA + direct webhooks (Standard Webhooks HMAC, 5-min window, dedupe on id, version order), poll fallback, `toConnectionError` for its error codes (`RATE_OUT_OF_BAND`, `SCOPE_MISSING`, ...) | Contract suite passes; end-to-end in ZimmerStack sandbox incl. simulated outage/throttle and a website booking arriving between two pushes |
 | **5. Setup UI + partner account (built)** | ZimmerStack add-on switch in the Osta console licence screen (next to Spa/Excursions); provider picker in the Osta console Connect (ZimmerStack shown only when the add-on is on); Osta console screen for the ZimmerStack company key and webhook secret; optional "add hotel to ZimmerStack" via `POST /properties`; go-live readiness check shown in Hub | A property can be connected to ZimmerStack from the UI without touching the DB |
 | **6. Pilot** | The current test customer (or a sandbox clone of their setup) runs on ZimmerStack; daily cross-check of OTA extranets for 2 weeks | No missed or double bookings; refused values visible in Logs |
+
+## Phase 6: pilot runbook
+
+The pilot runs on the live server, so the pull request must be merged and deployed first. That changes
+nothing for other customers: ZimmerStack is off until its add-on is switched on.
+
+**Before merging**
+- [ ] Release: version bump, release notes and their PDF.
+
+**Set up, on the live server**
+1. [ ] ZimmerStack partner portal: make a **live company key** with `ari:read`, `ari:write`,
+   `channel-bookings:read`, `direct-bookings:read`. Save it in Osta > Channel Manager.
+2. [ ] Portal: add the webhook endpoint shown there, tick every `channel.booking` and
+   `direct.booking` event, include guest contact. Save its signing secret in Osta.
+3. [ ] Portal: add the hotel (**this starts billing**), its room types and rate plans, in the property's
+   currency. Give each rate plan a **realistic standing price**: anything under a tenth or over ten
+   times it is refused and the night closed.
+4. [ ] Osta: switch the add-on on for the enterprise, then connect the property.
+5. [ ] Hub > Mapping: match every room type and rate plan, and set the default rate plan.
+6. [ ] Prices for the next 365 nights are in the price calendar.
+7. [ ] The job runner runs every 15 minutes (DEPLOY.md section 7).
+
+**Go live**
+1. [ ] Connect the OTAs in ZimmerStack. Close or disconnect any other channel manager for them first.
+2. [ ] Preview a month on the Inventory tab and compare it with the availability grid.
+3. [ ] Send a year of prices, Check again, Go live. **Not tried on a real hotel yet:** the sandbox is
+   always live.
+4. [ ] Make one real booking on an OTA and one on the hotel's website, then cancel both. Each must
+   arrive within a minute (webhook), become a reservation, and lower the count on the other sites.
+   **First real webhook delivery.** If they only arrive with the 15-minute check, the webhook or its
+   secret is wrong.
+
+**Every day for two weeks**
+- [ ] For three dates (a busy one, a stop sale, one far ahead) compare rooms and price on each OTA's
+  extranet with the PMS.
+- [ ] Exchange Log: no `ari.push.refused`, or each explained.
+- [ ] Inbound Bookings: every OTA booking of the day is there once; none waiting; no Overbooking.
+
+**Stop at once on** a double booking, a missed booking or a wrong price on sale: close the hotel in
+ZimmerStack **first**, then switch Share off. Share off alone leaves the last rooms and prices on sale.
+
+**Done when** two weeks pass with no missed or double booking. Then fold this plan into `DEV_LOG.md`.
 
 ## Removing a vendor
 
