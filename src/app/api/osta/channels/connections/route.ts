@@ -5,6 +5,7 @@ import { logActivity } from "@/lib/activity-log";
 import { listAllConnections, createConnection, MANAGED_BY } from "@/lib/channels/connection";
 import { ChannelAuthError, ChannelApiError } from "@/lib/channels/core/errors";
 import { getProvider, isConnectableProvider } from "@/lib/channels/providers/registry";
+import { readSetupInput } from "@/lib/channels/providers/info";
 
 // Platform-side channel-manager administration — the Osta console counterpart of
 // /api/hub/connections. Exists for the master-account topology decision
@@ -53,7 +54,6 @@ export async function POST(request: Request) {
     const propertyId = typeof body?.propertyId === "string" ? body.propertyId : "";
     const externalPropertyId = typeof body?.externalPropertyId === "string" ? body.externalPropertyId.trim() : "";
     const name = typeof body?.name === "string" ? body.name.trim() : "";
-    const inviteCode = typeof body?.inviteCode === "string" ? body.inviteCode.trim() : "";
     const provider = typeof body?.provider === "string" ? body.provider : "";
 
     if (!propertyId) {
@@ -68,8 +68,9 @@ export async function POST(request: Request) {
     if (!name) {
       return NextResponse.json({ error: "A connection name is required" }, { status: 400 });
     }
-    if (!inviteCode) {
-      return NextResponse.json({ error: "An invite code is required" }, { status: 400 });
+    const input = readSetupInput(provider, body);
+    if (!input.ok) {
+      return NextResponse.json({ error: input.error }, { status: 400 });
     }
 
     // STANDARD only — a connection on the INTERNAL (Osta) enterprise could only be a
@@ -83,7 +84,7 @@ export async function POST(request: Request) {
     }
     const enterpriseId = property.enterpriseId;
 
-    const connection = await createConnection({ propertyId, externalPropertyId, name, inviteCode, provider, managedBy: MANAGED_BY.OSTA });
+    const connection = await createConnection({ propertyId, externalPropertyId, name, setup: input.setup, provider, managedBy: MANAGED_BY.OSTA });
 
     // Logged into the TENANT's trail — the enterprise whose channel manager was just
     // wired up is the one whose auditors need to see it. logActivity snapshots the Osta

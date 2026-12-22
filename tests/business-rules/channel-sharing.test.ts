@@ -116,7 +116,7 @@ describe("Channel sharing & mapping", () => {
 
     stubBeds24({ refreshToken: "r", token: "a", expiresIn: 86400 });
     connectionId = (
-      await createConnection({ ...(await channelTarget(enterpriseId)), name: `Share Conn ${Date.now()}`, inviteCode: "x" })
+      await createConnection({ ...(await channelTarget(enterpriseId)), name: `Share Conn ${Date.now()}`, setup: { inviteCode: "x" } })
     ).id;
     vi.unstubAllGlobals();
   });
@@ -135,7 +135,7 @@ describe("Channel sharing & mapping", () => {
     const secondConnection = await createConnection({
       ...(await channelTarget(enterpriseId)),
       name: `Second ${Date.now()}`,
-      inviteCode: "y",
+      setup: { inviteCode: "y" },
     });
 
     await connectProperty(property.id, { externalPropertyId: "ext-1" });

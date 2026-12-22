@@ -26,7 +26,8 @@ export type IngestSource = "WEBHOOK" | "POLL";
 
 export type IngestResult = {
   externalBookingId: string | null;
-  status: "CREATED" | "UPDATED" | "REJECTED";
+  /** STALE: an older revision than the one already stored, so it was ignored. */
+  status: "CREATED" | "UPDATED" | "STALE" | "REJECTED";
   /**
    * True when this arrival changed what the property has left to sell: a new booking, or an
    * existing one whose status, dates or room type moved. False for the no-op re-reads the
@@ -161,6 +162,9 @@ export async function ingestBooking(opts: {
     totalAmount: parsed.totalAmount,
     currency: parsed.currency,
     channelStatus: parsed.channelStatus,
+    kind: parsed.kind ?? "OTA",
+    externalRatePlanId: parsed.externalRatePlanId ?? null,
+    externalVersion: parsed.version ?? null,
     problem: problems.length > 0 ? problems.join("; ") : null,
     isOverbooking: overbooking.isOverbooking,
     overbookingNote: overbooking.note,
@@ -177,8 +181,15 @@ export async function ingestBooking(opts: {
   });
 
   if (existing) {
-    await prisma.channelInboundBooking.update({
-      where: { id: existing.id },
+    const updated = await prisma.channelInboundBooking.updateMany({
+      // Deliveries can arrive out of order. Checked in the write itself, so two arriving
+      // together cannot leave the older one on top.
+      where: {
+        id: existing.id,
+        ...(data.externalVersion !== null
+          ? { OR: [{ externalVersion: null }, { externalVersion: { lte: data.externalVersion } }] }
+          : {}),
+      },
       data: {
         ...data,
         // Sticky: once a delivery said a card was supplied, a later one without it does not
@@ -190,6 +201,9 @@ export async function ingestBooking(opts: {
         ...(overbooking.isOverbooking ? { acknowledgedAt: null, acknowledgedById: null } : {}),
       },
     });
+    if (updated.count === 0) {
+      return { externalBookingId: parsed.externalBookingId, status: "STALE", inventoryChanged: false, isOverbooking: false };
+    }
     const inventoryChanged =
       existing.channelStatus !== data.channelStatus ||
       existing.roomTypeId !== data.roomTypeId ||

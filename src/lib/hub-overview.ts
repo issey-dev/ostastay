@@ -140,7 +140,7 @@ export async function loadHubOverview(ctx: AuthContext, slug: string): Promise<H
       }
       // The keep-alive job refreshes the credential weekly; a week from the vendor's idle
       // limit means it has not been running — the "Check" button refreshes it by hand.
-      const daysLeft = connection && status !== "ERROR" ? getProvider(connection.provider).daysUntilRefreshTokenExpiry(connection.lastTokenRefreshAt) : null
+      const daysLeft = connection && status !== "ERROR" ? (getProvider(connection.provider).credentialHealth(connection.lastTokenRefreshAt)?.expiresInDays ?? null) : null
       if (daysLeft !== null && daysLeft <= 7) {
         add({
           id: `${p.id}:channel-token`,

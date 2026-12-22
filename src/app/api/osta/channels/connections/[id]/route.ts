@@ -5,6 +5,7 @@ import { logActivity } from "@/lib/activity-log";
 import { reauthorizeConnection, setRateLimitPauseThreshold, setPollLookbackHours, listAllConnections, assertOstaManaged } from "@/lib/channels/connection";
 import { ChannelAuthError, ChannelApiError } from "@/lib/channels/core/errors";
 import { getProvider } from "@/lib/channels/providers/registry";
+import { readSetupInput } from "@/lib/channels/providers/info";
 
 // Osta-console per-connection management — see ../route.ts for why this reaches across
 // tenants and why it is guarded on isInternal + INTEGRATIONS.
@@ -86,12 +87,12 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       return NextResponse.json({ connection });
     }
 
-    const inviteCode = typeof body?.inviteCode === "string" ? body.inviteCode.trim() : "";
-    if (!inviteCode) {
-      return NextResponse.json({ error: "An invite code is required" }, { status: 400 });
+    const input = readSetupInput(existing.provider, body);
+    if (!input.ok) {
+      return NextResponse.json({ error: input.error }, { status: 400 });
     }
 
-    const connection = await reauthorizeConnection(id, inviteCode);
+    const connection = await reauthorizeConnection(id, input.setup);
 
     await logActivity({
       ctx,

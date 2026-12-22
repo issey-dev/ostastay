@@ -49,11 +49,11 @@ export async function resolveRatesForLink(opts: {
 
   const maps = await prisma.channelRatePlanMap.findMany({
     where: { linkId },
-    select: { ratePlanId: true, externalRateId: true },
+    select: { ratePlanId: true, roomTypeId: true, externalRateId: true },
   });
   if (maps.length === 0) return result;
 
-  const mappedPlanIds = maps.map((m) => m.ratePlanId);
+  const mappedPlanIds = [...new Set(maps.map((m) => m.ratePlanId))];
   const plans = await prisma.ratePlan.findMany({
     where: { id: { in: mappedPlanIds }, propertyId },
     select: {
@@ -98,6 +98,8 @@ export async function resolveRatesForLink(opts: {
     const perPlan: RatePlanNightlyPrices[] = [];
 
     for (const m of maps) {
+      // A mapping for one room type prices only that room type.
+      if (m.roomTypeId && m.roomTypeId !== roomTypeId) continue;
       const plan = planById.get(m.ratePlanId);
       if (!plan) continue; // mapped plan belongs to another property — ignore rather than trust
 

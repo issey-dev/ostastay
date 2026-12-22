@@ -30,7 +30,7 @@ export type Connection = {
   lastError: string | null
   daysUntilRefreshTokenExpiry: number | null
   needsKeepAlive: boolean
-  refreshTokenIdleDays: number
+  refreshTokenIdleDays: number | null
   createdAt: string
   rateLimitTotal: number | null
   rateLimitRemaining: number | null

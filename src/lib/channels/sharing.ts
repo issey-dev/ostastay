@@ -24,6 +24,7 @@ export type PublicRatePlanMap = {
   ratePlanId: string;
   ratePlanName: string;
   ratePlanCode: string;
+  /** The plan's one external rate. Null when unmapped, or mapped per room type. */
   externalRateId: string | null;
 };
 
@@ -106,7 +107,7 @@ export async function listPropertyLinks(enterpriseId: string, onlyPropertyId?: s
       ]);
 
       const rtMapById = new Map(link.roomTypeMaps.map((m) => [m.roomTypeId, m]));
-      const rpMapById = new Map(link.ratePlanMaps.map((m) => [m.ratePlanId, m]));
+      const rpMapById = new Map(link.ratePlanMaps.filter((m) => !m.roomTypeId).map((m) => [m.ratePlanId, m]));
 
       const roomTypeRows: PublicRoomTypeMap[] = roomTypes.map((rt) => ({
         roomTypeId: rt.id,
@@ -231,8 +232,11 @@ export async function setRatePlanMapping(params: {
   linkId: string;
   ratePlanId: string;
   externalRateId: string;
+  /** Required when the provider's rate plans each belong to one room type, refused otherwise. */
+  roomTypeId?: string | null;
 }) {
   const { enterpriseId, linkId, ratePlanId, externalRateId } = params;
+  const roomTypeId = params.roomTypeId ?? null;
   const link = await assertLinkInEnterprise(linkId, enterpriseId);
 
   const ratePlan = await prisma.ratePlan.findUnique({ where: { id: ratePlanId } });
@@ -251,16 +255,28 @@ export async function setRatePlanMapping(params: {
     throw new ForbiddenError(`Invalid ${provider.rateIdLabel.toLowerCase()}`);
   }
 
-  if (!externalRateId.trim()) {
-    await prisma.channelRatePlanMap.deleteMany({ where: { ratePlanId } });
+  const perRoomType = provider.capabilities.rateMapping === "PER_PLAN_AND_ROOM_TYPE";
+  if (perRoomType !== !!roomTypeId) {
+    throw new ForbiddenError(
+      perRoomType ? "Choose which room type this rate belongs to" : `${provider.displayName} rates are not mapped per room type`
+    );
+  }
+  if (roomTypeId) {
+    const roomType = await prisma.roomType.findUnique({ where: { id: roomTypeId }, select: { propertyId: true } });
+    if (roomType?.propertyId !== link.propertyId) throw new ForbiddenError("Room type does not belong to this property");
+  }
+
+  if (!trimmedRate) {
+    await prisma.channelRatePlanMap.deleteMany({ where: { ratePlanId, roomTypeId } });
     return null;
   }
 
-  return prisma.channelRatePlanMap.upsert({
-    where: { ratePlanId },
-    update: { externalRateId: externalRateId.trim(), linkId },
-    create: { linkId, ratePlanId, externalRateId: externalRateId.trim() },
-  });
+  // Not an upsert: Prisma cannot address a unique key whose roomTypeId is null. The unique
+  // index still refuses a second row if two saves race (reported as a conflict by the route).
+  const existing = await prisma.channelRatePlanMap.findFirst({ where: { ratePlanId, roomTypeId }, select: { id: true } });
+  return existing
+    ? prisma.channelRatePlanMap.update({ where: { id: existing.id }, data: { externalRateId: trimmedRate, linkId } })
+    : prisma.channelRatePlanMap.create({ data: { linkId, ratePlanId, roomTypeId, externalRateId: trimmedRate } });
 }
 
 /**

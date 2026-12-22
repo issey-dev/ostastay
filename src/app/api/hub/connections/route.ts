@@ -5,6 +5,7 @@ import { authorizePropertyParam } from "@/lib/channels/hub-access";
 import { getPropertyConnection, createConnection } from "@/lib/channels/connection";
 import { ChannelAuthError, ChannelApiError } from "@/lib/channels/core/errors";
 import { getProvider, isConnectableProvider } from "@/lib/channels/providers/registry";
+import { readSetupInput } from "@/lib/channels/providers/info";
 
 // A property's channel-manager connection (one per property) — see
 // .agents/docs/HUB_CHANNEL_MANAGER_PLAN.md and src/lib/channels/hub-access.ts. ?propertyId=
@@ -40,7 +41,6 @@ export async function POST(request: Request) {
     const propertyId = typeof body?.propertyId === "string" ? body.propertyId : "";
     const externalPropertyId = typeof body?.externalPropertyId === "string" ? body.externalPropertyId.trim() : "";
     const name = typeof body?.name === "string" ? body.name.trim() : "";
-    const inviteCode = typeof body?.inviteCode === "string" ? body.inviteCode.trim() : "";
     const provider = typeof body?.provider === "string" ? body.provider : "";
 
     if (!propertyId) return NextResponse.json({ error: "A property is required" }, { status: 400 });
@@ -54,9 +54,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "The channel manager's property ID is required" }, { status: 400 });
     }
     if (!name) return NextResponse.json({ error: "A connection name is required" }, { status: 400 });
-    if (!inviteCode) return NextResponse.json({ error: "An invite code is required" }, { status: 400 });
+    const input = readSetupInput(provider, body);
+    if (!input.ok) return NextResponse.json({ error: input.error }, { status: 400 });
 
-    const connection = await createConnection({ propertyId, externalPropertyId, name, inviteCode, provider });
+    const connection = await createConnection({ propertyId, externalPropertyId, name, setup: input.setup, provider });
 
     await logActivity({
       ctx,

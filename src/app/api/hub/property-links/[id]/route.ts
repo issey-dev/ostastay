@@ -20,6 +20,18 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     await authorizeLink(ctx, id, "update");
     const body = await request.json().catch(() => null);
 
+    // First, because a rate mapping can also name a room type.
+    if (typeof body?.ratePlanId === "string") {
+      await setRatePlanMapping({
+        enterpriseId: ctx.enterpriseId,
+        linkId: id,
+        ratePlanId: body.ratePlanId,
+        roomTypeId: typeof body.roomTypeId === "string" ? body.roomTypeId : null,
+        externalRateId: typeof body.externalRateId === "string" ? body.externalRateId : "",
+      });
+      return NextResponse.json({ ok: true });
+    }
+
     if (typeof body?.roomTypeId === "string") {
       await setRoomTypeMapping({
         enterpriseId: ctx.enterpriseId,
@@ -27,16 +39,6 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
         roomTypeId: body.roomTypeId,
         externalRoomId: typeof body.externalRoomId === "string" ? body.externalRoomId : "",
         shared: typeof body.shared === "boolean" ? body.shared : undefined,
-      });
-      return NextResponse.json({ ok: true });
-    }
-
-    if (typeof body?.ratePlanId === "string") {
-      await setRatePlanMapping({
-        enterpriseId: ctx.enterpriseId,
-        linkId: id,
-        ratePlanId: body.ratePlanId,
-        externalRateId: typeof body.externalRateId === "string" ? body.externalRateId : "",
       });
       return NextResponse.json({ ok: true });
     }

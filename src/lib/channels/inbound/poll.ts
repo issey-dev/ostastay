@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db";
 import { hasCredentials, HAS_CREDENTIALS_WHERE } from "@/lib/channels/core/credentials";
-import { getValidAccessToken, makeLogSink, isRateLimitPaused } from "@/lib/channels/connection";
+import { getProviderContext, isRateLimitPaused } from "@/lib/channels/connection";
 import { ingestBookings } from "@/lib/channels/inbound/ingest";
 import { getProvider } from "@/lib/channels/providers/registry";
 import { RETIRED_MESSAGE } from "@/lib/channels/providers/retired";
@@ -62,13 +62,14 @@ export async function pollConnection(
       id: true,
       enterpriseId: true,
       name: true,
+      accountId: true,
+      credentials: true,
       refreshToken: true,
       provider: true,
       rateLimitPauseThreshold: true,
       rateLimitRemaining: true,
       rateLimitResetsAt: true,
       pollLookbackHours: true,
-      propertyId: true,
     },
   });
   if (!connection) throw new Error("Connection not found");
@@ -100,17 +101,10 @@ export async function pollConnection(
     };
   }
 
-  const sink = makeLogSink({
-    enterpriseId: connection.enterpriseId,
-    propertyId: connection.propertyId,
-    connectionName: connection.name,
-    connectionId: connection.id,
-  });
   const since = new Date(Date.now() - lookbackHours * 60 * 60 * 1000);
 
   try {
-    const accessToken = await getValidAccessToken(connection.id);
-    const body = await provider.fetchRecentBookings(accessToken, since, sink);
+    const body = await provider.fetchRecentBookings(since, await getProviderContext(connection.id));
     const bookings = provider.extractBookings(body);
     const results = await ingestBookings({
       enterpriseId: connection.enterpriseId,

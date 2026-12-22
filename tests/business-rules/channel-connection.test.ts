@@ -164,7 +164,7 @@ describe("Channel manager connection (Beds24)", () => {
     const created = await createConnection({
       ...(await channelTarget(enterpriseAId)),
       name: `Enc ${Date.now()}`,
-      inviteCode: "invite-123",
+      setup: { inviteCode: "invite-123" },
     });
 
     const row = await prisma.channelConnection.findUnique({ where: { id: created.id } });
@@ -182,7 +182,7 @@ describe("Channel manager connection (Beds24)", () => {
     const created = await createConnection({
       ...(await channelTarget(enterpriseAId)),
       name: `Redact ${Date.now()}`,
-      inviteCode: "invite-456",
+      setup: { inviteCode: "invite-456" },
     });
 
     const row = await prisma.channelConnection.findUnique({ where: { id: created.id } });
@@ -203,7 +203,7 @@ describe("Channel manager connection (Beds24)", () => {
     const before = await prisma.channelConnection.count({ where: { enterpriseId: enterpriseAId } });
 
     await expect(
-      createConnection({ ...(await channelTarget(enterpriseAId)), name: `Bad ${Date.now()}`, inviteCode: "nope" })
+      createConnection({ ...(await channelTarget(enterpriseAId)), name: `Bad ${Date.now()}`, setup: { inviteCode: "nope" } })
     ).rejects.toThrow();
 
     // A saved-but-unusable connection would report a credential it cannot authenticate.
@@ -215,7 +215,7 @@ describe("Channel manager connection (Beds24)", () => {
     const created = await createConnection({
       ...(await channelTarget(enterpriseAId)),
       name: `Health ${Date.now()}`,
-      inviteCode: "invite-789",
+      setup: { inviteCode: "invite-789" },
     });
     expect(created.status).toBe("CONNECTED");
 
@@ -238,10 +238,10 @@ describe("Channel manager connection (Beds24)", () => {
       propertyId: scopedPropertyId,
       externalPropertyId: `ext-own-${Date.now()}`,
       name: `Own ${Date.now()}`,
-      inviteCode: "own",
+      setup: { inviteCode: "own" },
     });
     const sibling = await channelTarget(enterpriseAId);
-    await createConnection({ ...sibling, name: `Sibling ${Date.now()}`, inviteCode: "sib" });
+    await createConnection({ ...sibling, name: `Sibling ${Date.now()}`, setup: { inviteCode: "sib" } });
 
     const get = (propertyId: string) =>
       connectionsRoute.GET(new Request(`http://localhost/api/hub/connections?propertyId=${propertyId}`));
@@ -257,19 +257,19 @@ describe("Channel manager connection (Beds24)", () => {
   it("one connection per property — a second one for the same property is refused before the invite code is spent", async () => {
     const target = await channelTarget(enterpriseAId);
     stubBeds24({ refreshToken: "r-1", token: "a-1", expiresIn: 86400 });
-    const first = await createConnection({ ...target, name: `First ${Date.now()}`, inviteCode: "one" });
+    const first = await createConnection({ ...target, name: `First ${Date.now()}`, setup: { inviteCode: "one" } });
     expect(await prisma.channelPropertyLink.count({ where: { connectionId: first.id, propertyId: target.propertyId } })).toBe(1);
 
     const fetchSpy = vi.fn();
     vi.stubGlobal("fetch", fetchSpy);
-    await expect(createConnection({ ...target, name: `Second ${Date.now()}`, inviteCode: "two" })).rejects.toThrow(/already has/);
+    await expect(createConnection({ ...target, name: `Second ${Date.now()}`, setup: { inviteCode: "two" } })).rejects.toThrow(/already has/);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it("connections are scoped to the caller's own enterprise", async () => {
     stubBeds24({ refreshToken: "r-a", token: "a-a", expiresIn: 86400 });
     const target = await channelTarget(enterpriseAId);
-    await createConnection({ ...target, name: `Scoped ${Date.now()}`, inviteCode: "x" });
+    await createConnection({ ...target, name: `Scoped ${Date.now()}`, setup: { inviteCode: "x" } });
     expect(await getPropertyConnection(target.propertyId)).not.toBeNull();
 
     // Enterprise B's admin cannot read enterprise A's property at all.
@@ -326,7 +326,7 @@ describe("Channel manager connection (Beds24)", () => {
 
   it("another enterprise's admin cannot connect, re-authorize or remove this enterprise's property", async () => {
     stubBeds24({ refreshToken: "r-x", token: "a-x", expiresIn: 86400 });
-    const existing = await createConnection({ ...(await channelTarget(enterpriseAId)), name: `Guarded ${Date.now()}`, inviteCode: "g" });
+    const existing = await createConnection({ ...(await channelTarget(enterpriseAId)), name: `Guarded ${Date.now()}`, setup: { inviteCode: "g" } });
     const foreign = await channelTarget(enterpriseAId);
 
     const fetchSpy = vi.fn();
@@ -347,7 +347,7 @@ describe("Channel manager connection (Beds24)", () => {
 
   it("an enterprise admin re-authorizes, corrects the Beds24 id, mints a webhook and disconnects", async () => {
     stubBeds24({ refreshToken: "r-1", token: "a-1", expiresIn: 86400 });
-    const existing = await createConnection({ ...(await channelTarget(enterpriseAId)), name: `Manage ${Date.now()}`, inviteCode: "m" });
+    const existing = await createConnection({ ...(await channelTarget(enterpriseAId)), name: `Manage ${Date.now()}`, setup: { inviteCode: "m" } });
 
     cookieJar.clear();
     await createSession(adminAId);

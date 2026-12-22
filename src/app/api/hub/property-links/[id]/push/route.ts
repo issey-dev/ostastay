@@ -34,7 +34,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       from: searchParams.get("from"),
     });
 
-    if (!dryRun && result.status === "PUSHED") {
+    if (["PUSHED", "SENT", "PARTIAL"].includes(result.status)) {
       await logActivity({
         ctx,
         module: "INTEGRATIONS",

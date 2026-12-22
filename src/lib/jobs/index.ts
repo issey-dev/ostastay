@@ -4,6 +4,7 @@ import { scanOstaInbox } from "@/lib/notifications/osta-scan";
 import { pruneNotifications } from "@/lib/notifications/retention";
 import { prisma } from "@/lib/db";
 import { runScheduledAudits } from "@/lib/night-audit/scheduled";
+import { checkPendingPushes, prunePushBatches } from "@/lib/channels/push-batches";
 import { HAS_CREDENTIALS_WHERE } from "@/lib/channels/core/credentials";
 import { getProvider } from "@/lib/channels/providers/registry";
 import { testConnection, CONNECTION_STATUS } from "@/lib/channels/connection";
@@ -82,7 +83,7 @@ export const channelKeepAliveJob: Job = {
       select: { id: true, name: true, lastTokenRefreshAt: true, provider: true, status: true },
     });
 
-    const due = connections.filter((c) => getProvider(c.provider).needsKeepAlive(c.lastTokenRefreshAt));
+    const due = connections.filter((c) => getProvider(c.provider).credentialHealth(c.lastTokenRefreshAt)?.needsKeepAlive);
     if (due.length === 0) {
       return { itemsProcessed: 0, summary: `${connections.length} connection(s), none due` };
     }
@@ -127,7 +128,7 @@ export const channelKeepAliveJob: Job = {
           enterpriseName: enterprise?.name ?? "Unknown enterprise",
           connectionName: f.name,
           provider: getProvider(f.provider).displayName,
-          idleDays: getProvider(f.provider).refreshTokenIdleDays,
+          idleDays: getProvider(f.provider).credentialHealth(null)?.idleDays ?? 0,
           error: f.error,
         }))
       );
@@ -155,6 +156,7 @@ export const channelLogPruneJob: Job = {
   description: `Delete channel-manager log entries older than ${SYNC_LOG_RETENTION_DAYS} days`,
   run: async (enterpriseId) => {
     const removed = await pruneSyncLogs(enterpriseId, SYNC_LOG_RETENTION_DAYS);
+    await prunePushBatches(enterpriseId, SYNC_LOG_RETENTION_DAYS);
     return {
       itemsProcessed: removed,
       summary: `Removed ${removed} entr${removed === 1 ? "y" : "ies"} older than ${SYNC_LOG_RETENTION_DAYS} days`,
@@ -183,8 +185,9 @@ export const channelAriPushJob: Job = {
   description: "Publish availability to the channel manager for properties that are sharing",
   run: async (enterpriseId) => {
     const results = await pushAllEnabledLinks(enterpriseId);
-    const pushed = results.filter((r) => r.status === "PUSHED");
-    const failed = results.filter((r) => r.status === "FAILED");
+    const pushed = results.filter((r) => r.status === "PUSHED" || r.status === "SENT");
+    // Some values refused counts as failed here: part of what we sell is not what was sent.
+    const failed = results.filter((r) => r.status === "FAILED" || r.status === "PARTIAL");
 
     return {
       itemsProcessed: pushed.length,
@@ -196,6 +199,25 @@ export const channelAriPushJob: Job = {
             : `Pushed ${pushed.length} of ${results.length}; failed: ${failed
                 .map((f) => f.propertyName)
                 .join(", ")}`,
+    };
+  },
+};
+
+/** Ask vendors that confirm later what became of earlier pushes (src/lib/channels/push-batches.ts). */
+export const channelPushCheckJob: Job = {
+  name: "channel-push-check",
+  description: "Check pushes the channel manager had not confirmed yet",
+  run: async (enterpriseId) => {
+    const results = await checkPendingPushes(enterpriseId);
+    const count = (state: string) => results.filter((r) => r.state === state).length;
+    const bad = results.filter((r) => r.state === "FAILED" || r.state === "PARTIAL");
+    return {
+      itemsProcessed: count("LANDED"),
+      summary:
+        results.length === 0
+          ? "No pushes waiting"
+          : `${count("LANDED")} confirmed, ${count("PENDING")} still waiting` +
+            (bad.length > 0 ? `; refused or failed: ${[...new Set(bad.map((b) => b.connectionName))].join(", ")}` : ""),
     };
   },
 };
@@ -475,6 +497,8 @@ export const miraGuestSyncJob: Job = {
 export const JOBS: readonly Job[] = [
   channelKeepAliveJob,
   channelLogPruneJob,
+  // Before the push, so what it asks about is from an earlier run and has had time to land.
+  channelPushCheckJob,
   channelAriPushJob,
   channelBookingPollJob,
   channelBookingConvertJob,

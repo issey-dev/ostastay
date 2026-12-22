@@ -1,8 +1,14 @@
 import type { ChannelConnection } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { encryptSecret, decryptSecret } from "@/lib/secret-crypto";
 import type { ChannelLogSink, RateLimitInfo } from "@/lib/channels/core/types";
-import { hasCredentials } from "@/lib/channels/core/credentials";
+import {
+  credentialColumns,
+  encryptCredentials,
+  hasCredentials,
+  readCredentials,
+  type StoredCredentials,
+} from "@/lib/channels/core/credentials";
+import type { ProviderContext } from "@/lib/channels/provider";
 import { getProvider, isConnectableProvider } from "@/lib/channels/providers/registry";
 import { assertChannelCapacity } from "@/lib/license";
 import { ForbiddenError } from "@/lib/scope";
@@ -81,8 +87,8 @@ export function makeLogSink(params: {
 // the routes must never do themselves: encryption-at-rest of the credentials, and keeping
 // ChannelConnection.status honest. See .agents/docs/HUB_CHANNEL_MANAGER_PLAN.md.
 //
-// Credentials use the SAME pattern as the SMTP/SFTP secrets in EnterpriseSettings —
-// encryptSecret() on write, decryptSecret() only at point of use, and never returned to a
+// Credentials use the SAME pattern as the SMTP/SFTP secrets in EnterpriseSettings (see
+// core/credentials.ts): encrypted on write, decrypted only at point of use, never returned to a
 // client. There is no "reveal" endpoint by design: a stored channel-manager token can move
 // real inventory and take real bookings, so it is write-only from the UI's perspective.
 
@@ -127,7 +133,8 @@ export type PublicConnection = {
   /** Null until the first refresh. Negative means the idle window has already lapsed. */
   daysUntilRefreshTokenExpiry: number | null;
   needsKeepAlive: boolean;
-  refreshTokenIdleDays: number;
+  /** Null when this vendor's credentials do not lapse from disuse. */
+  refreshTokenIdleDays: number | null;
   createdAt: string;
   /** Last-observed rate-limit state — null until the first real API call. */
   rateLimitTotal: number | null;
@@ -141,7 +148,7 @@ export type PublicConnection = {
 };
 
 export function toPublicConnection(c: ChannelConnection): PublicConnection {
-  const provider = getProvider(c.provider);
+  const health = getProvider(c.provider).credentialHealth(c.lastTokenRefreshAt);
   return {
     id: c.id,
     propertyId: c.propertyId,
@@ -153,9 +160,9 @@ export function toPublicConnection(c: ChannelConnection): PublicConnection {
     lastHealthCheckAt: c.lastHealthCheckAt?.toISOString() ?? null,
     lastError: c.lastError,
     hasWebhook: !!c.webhookTokenHash,
-    daysUntilRefreshTokenExpiry: provider.daysUntilRefreshTokenExpiry(c.lastTokenRefreshAt),
-    needsKeepAlive: hasCredentials(c) && provider.needsKeepAlive(c.lastTokenRefreshAt),
-    refreshTokenIdleDays: provider.refreshTokenIdleDays,
+    daysUntilRefreshTokenExpiry: health?.expiresInDays ?? null,
+    needsKeepAlive: hasCredentials(c) && !!health?.needsKeepAlive,
+    refreshTokenIdleDays: health?.idleDays ?? null,
     createdAt: c.createdAt.toISOString(),
     rateLimitTotal: c.rateLimitTotal,
     rateLimitRemaining: c.rateLimitRemaining,
@@ -235,7 +242,8 @@ export async function listAllConnections(): Promise<(PlatformConnection | Restri
 }
 
 /**
- * Create a connection from a one-time invite code.
+ * Create a connection from what the operator typed (the vendor's `setupFields`, e.g. a
+ * one-time invite code).
  *
  * The exchange happens BEFORE the row is written, deliberately: a saved-but-unusable
  * connection is worse than no connection, because the Hub would then report a credential
@@ -251,14 +259,15 @@ export async function createConnection(params: {
   /** That property's id in the channel manager (e.g. Beds24 propertyId), linked in the same step. */
   externalPropertyId: string;
   name: string;
-  inviteCode: string;
+  /** The vendor's setup fields, e.g. `{ inviteCode }`. */
+  setup: Record<string, string>;
   /** Which channel manager this connection talks to. Always chosen by the caller: there is
    *  no default, so adding or removing a vendor can never change what an omission means. */
   provider: string;
   /** OSTA from the Osta console (master account); ENTERPRISE (default) from the Hub. */
   managedBy?: (typeof MANAGED_BY)[keyof typeof MANAGED_BY];
 }): Promise<PublicConnection> {
-  const { propertyId, externalPropertyId, name, inviteCode, provider: providerId, managedBy = MANAGED_BY.ENTERPRISE } = params;
+  const { propertyId, externalPropertyId, name, setup, provider: providerId, managedBy = MANAGED_BY.ENTERPRISE } = params;
   if (!isConnectableProvider(providerId)) throw new ForbiddenError("Choose a supported channel manager");
   const provider = getProvider(providerId);
 
@@ -291,8 +300,8 @@ export async function createConnection(params: {
   // would otherwise be silently lost for having arrived one step too early.
   const setupLogIds: string[] = [];
   let setupRateLimit: RateLimitInfo | null = null;
-  const tokens = await provider.exchangeInviteCode(
-    inviteCode,
+  const credentials = await provider.connect(
+    setup,
     makeLogSink({
       enterpriseId,
       propertyId,
@@ -315,9 +324,7 @@ export async function createConnection(params: {
       provider: provider.id,
       managedBy,
       name,
-      refreshToken: encryptSecret(tokens.refreshToken),
-      accessToken: encryptSecret(tokens.accessToken || null),
-      accessTokenExpiresAt: tokens.accessToken ? tokens.accessTokenExpiresAt : null,
+      ...credentialColumns(credentials),
       lastTokenRefreshAt: now,
       status: CONNECTION_STATUS.CONNECTED,
       lastHealthCheckAt: now,
@@ -352,53 +359,71 @@ export async function createConnection(params: {
   return toPublicConnection(created);
 }
 
-/**
- * Return a usable access token, re-minting from the refresh token when the cached one is
- * missing or near expiry. This is the single entry point every future sync call should use
- * — it is also what keeps the refresh token alive, since exercising it resets Beds24's
- * 30-day idle clock.
- */
-export async function getValidAccessToken(connectionId: string): Promise<string> {
-  const conn = await prisma.channelConnection.findUnique({ where: { id: connectionId } });
+/** Everything needed to call the vendor for one connection. */
+async function loadForCall(connectionId: string) {
+  const conn = await prisma.channelConnection.findUnique({
+    where: { id: connectionId },
+    include: { account: true, propertyLinks: { select: { externalPropertyId: true } } },
+  });
   if (!conn) throw new Error("Connection not found");
-  if (!conn.refreshToken) throw new Error("Connection has no stored credentials");
+  return conn;
+}
+type LoadedConnection = Awaited<ReturnType<typeof loadForCall>>;
+
+/**
+ * Store the outcome of using a connection's credentials, but only if they are still the ones
+ * that were used.
+ *
+ * Credentials are saved whole, so without this check a renewal that overlaps a re-authorize
+ * would put the OLD ones back over the new ones, and the invite code behind the new ones is
+ * already spent. Skipping is safe: whoever replaced them recorded its own outcome.
+ */
+async function recordOutcome(
+  conn: LoadedConnection,
+  outcome: { refreshed?: StoredCredentials } | { error: string }
+): Promise<void> {
+  const now = new Date();
+  const refreshed = "refreshed" in outcome ? outcome.refreshed : undefined;
+
+  if (refreshed && conn.account) {
+    await prisma.channelProviderAccount.updateMany({
+      where: { id: conn.account.id, credentials: conn.account.credentials },
+      data: { credentials: encryptCredentials(refreshed) },
+    });
+  }
+  await prisma.channelConnection.updateMany({
+    where: { id: conn.id, accountId: conn.accountId, credentials: conn.credentials, refreshToken: conn.refreshToken },
+    data:
+      "error" in outcome
+        ? { status: CONNECTION_STATUS.ERROR, lastError: outcome.error, lastHealthCheckAt: now }
+        : {
+            ...(refreshed && !conn.account ? credentialColumns(refreshed) : {}),
+            ...(refreshed ? { lastTokenRefreshAt: now } : {}),
+            status: CONNECTION_STATUS.CONNECTED,
+            lastError: null,
+          },
+  });
+}
+
+/**
+ * Everything a provider call needs for one connection, renewing its credentials first when
+ * they are missing or near expiry. The single entry point for every sync call.
+ */
+export async function getProviderContext(connectionId: string): Promise<ProviderContext> {
+  const conn = await loadForCall(connectionId);
+  const credentials = readCredentials(conn);
+  if (!credentials) throw new Error("Connection has no stored credentials");
 
   const provider = getProvider(conn.provider);
-  const cached = decryptSecret(conn.accessToken);
-  if (cached && !provider.isAccessTokenStale(conn.accessTokenExpiresAt)) {
-    return cached;
-  }
-
-  const refreshToken = decryptSecret(conn.refreshToken);
-  if (!refreshToken) throw new Error("Connection has no stored credentials");
-
+  const sink = makeLogSink({ enterpriseId: conn.enterpriseId, propertyId: conn.propertyId, connectionName: conn.name, connectionId: conn.id });
   try {
-    const fresh = await provider.refreshAccessToken(
-      refreshToken,
-      makeLogSink({ enterpriseId: conn.enterpriseId, propertyId: conn.propertyId, connectionName: conn.name, connectionId: conn.id })
-    );
-    await prisma.channelConnection.update({
-      where: { id: connectionId },
-      data: {
-        accessToken: encryptSecret(fresh.accessToken),
-        accessTokenExpiresAt: fresh.accessTokenExpiresAt,
-        lastTokenRefreshAt: new Date(),
-        status: CONNECTION_STATUS.CONNECTED,
-        lastError: null,
-      },
-    });
-    return fresh.accessToken;
+    const { auth, refreshed } = await provider.authorize(credentials, sink);
+    if (refreshed) await recordOutcome(conn, { refreshed });
+    return { connectionId, externalPropertyId: conn.propertyLinks[0]?.externalPropertyId ?? null, auth, sink };
   } catch (e) {
-    // Record WHY it failed — an operator staring at a broken connection needs the reason,
-    // and a failed refresh is exactly how the 30-day idle death first shows up.
-    await prisma.channelConnection.update({
-      where: { id: connectionId },
-      data: {
-        status: CONNECTION_STATUS.ERROR,
-        lastError: provider.toConnectionError(e),
-        lastHealthCheckAt: new Date(),
-      },
-    });
+    // Record WHY it failed: an operator staring at a broken connection needs the reason, and a
+    // failed renewal is exactly how credentials that died from disuse first show up.
+    await recordOutcome(conn, { error: provider.toConnectionError(e) });
     throw e;
   }
 }
@@ -406,13 +431,13 @@ export async function getValidAccessToken(connectionId: string): Promise<string>
 /**
  * Exercise the credentials and record the outcome. Health is OBSERVED, never assumed:
  * status only becomes CONNECTED because a real call just succeeded. Doubles as the
- * keep-alive, since a successful refresh resets the idle clock.
+ * keep-alive, since a successful renewal resets the vendor's idle clock.
  */
 export async function testConnection(connectionId: string): Promise<PublicConnection> {
-  const conn = await prisma.channelConnection.findUnique({ where: { id: connectionId } });
-  if (!conn) throw new Error("Connection not found");
+  const conn = await loadForCall(connectionId);
+  const provider = getProvider(conn.provider);
 
-  if (!conn.refreshToken) {
+  if (!hasCredentials(conn)) {
     const updated = await prisma.channelConnection.update({
       where: { id: connectionId },
       data: {
@@ -424,46 +449,27 @@ export async function testConnection(connectionId: string): Promise<PublicConnec
     return toPublicConnection(updated);
   }
 
-  const provider = getProvider(conn.provider);
-  const refreshToken = decryptSecret(conn.refreshToken);
+  const sink = makeLogSink({ enterpriseId: conn.enterpriseId, propertyId: conn.propertyId, connectionName: conn.name, connectionId: conn.id });
   try {
-    const fresh = await provider.refreshAccessToken(
-      refreshToken!,
-      makeLogSink({ enterpriseId: conn.enterpriseId, propertyId: conn.propertyId, connectionName: conn.name, connectionId: conn.id })
-    );
-    const updated = await prisma.channelConnection.update({
-      where: { id: connectionId },
-      data: {
-        accessToken: encryptSecret(fresh.accessToken),
-        accessTokenExpiresAt: fresh.accessTokenExpiresAt,
-        lastTokenRefreshAt: new Date(),
-        status: CONNECTION_STATUS.CONNECTED,
-        lastHealthCheckAt: new Date(),
-        lastError: null,
-      },
-    });
-    return toPublicConnection(updated);
+    const { refreshed } = await provider.checkCredentials(readCredentials(conn)!, sink);
+    await recordOutcome(conn, { refreshed });
   } catch (e) {
-    const updated = await prisma.channelConnection.update({
-      where: { id: connectionId },
-      data: {
-        status: CONNECTION_STATUS.ERROR,
-        lastHealthCheckAt: new Date(),
-        lastError: provider.toConnectionError(e),
-      },
-    });
-    return toPublicConnection(updated);
+    await recordOutcome(conn, { error: provider.toConnectionError(e) });
   }
+  return toPublicConnection(
+    await prisma.channelConnection.update({ where: { id: connectionId }, data: { lastHealthCheckAt: new Date() } })
+  );
 }
 
-/** Replace the credentials on an existing connection with a fresh invite code. */
-export async function reauthorizeConnection(connectionId: string, inviteCode: string): Promise<PublicConnection> {
+/** Replace the credentials on an existing connection, e.g. with a fresh invite code. */
+export async function reauthorizeConnection(connectionId: string, setup: Record<string, string>): Promise<PublicConnection> {
   const existing = await prisma.channelConnection.findUnique({ where: { id: connectionId } });
   if (!existing) throw new Error("Connection not found");
+  if (existing.accountId) throw new ForbiddenError("This connection runs on a platform account and has no credentials of its own");
 
   const provider = getProvider(existing.provider);
-  const tokens = await provider.exchangeInviteCode(
-    inviteCode,
+  const credentials = await provider.connect(
+    setup,
     makeLogSink({
       enterpriseId: existing.enterpriseId,
       propertyId: existing.propertyId,
@@ -475,9 +481,7 @@ export async function reauthorizeConnection(connectionId: string, inviteCode: st
   const updated = await prisma.channelConnection.update({
     where: { id: connectionId },
     data: {
-      refreshToken: encryptSecret(tokens.refreshToken),
-      accessToken: encryptSecret(tokens.accessToken || null),
-      accessTokenExpiresAt: tokens.accessToken ? tokens.accessTokenExpiresAt : null,
+      ...credentialColumns(credentials),
       lastTokenRefreshAt: now,
       status: CONNECTION_STATUS.CONNECTED,
       lastHealthCheckAt: now,

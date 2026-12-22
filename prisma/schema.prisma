@@ -650,6 +650,7 @@ model RoomType {
   isActive Boolean @default(true)
 
   channelMap      ChannelRoomTypeMap?
+  channelRateMaps ChannelRatePlanMap[]
   inboundBookings ChannelInboundBooking[]
 
   // Pseudo room types represent a dummy/virtual category (e.g. day-use, overbooking
@@ -1219,15 +1220,15 @@ model ProfileNote {
 }
 
 model RatePlan {
-  id               String              @id @default(uuid())
+  id               String               @id @default(uuid())
   propertyId       String
-  property         Property            @relation(fields: [propertyId], references: [id], onDelete: Cascade)
-  channelMap       ChannelRatePlanMap?
+  property         Property             @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  channelMaps      ChannelRatePlanMap[]
   code             String
   name             String
   description      String?
-  priority         Int                 @default(0)
-  isNegotiated     Boolean             @default(false)
+  priority         Int                  @default(0)
+  isNegotiated     Boolean              @default(false)
   // Agent sales window (Agent Portal plan A-11): linked Sources may request slots on this
   // plan from this moment (minus a Source's earlyAccessDays). Null = always open.
   agentSalesOpenAt DateTime?
@@ -1235,8 +1236,8 @@ model RatePlan {
   // familiarization trips) and internal staff/owner use. Pure labels for now, same
   // starting point isNegotiated had before its Negotiated Rates follow-up; no posting
   // or reporting behavior is tied to them yet.
-  isComplimentary  Boolean             @default(false)
-  isHouseUse       Boolean             @default(false)
+  isComplimentary  Boolean              @default(false)
+  isHouseUse       Boolean              @default(false)
 
   // The charge code this plan's nightly room charge posts against at Night Audit —
   // usually the property's main Accommodation code. Null means "use the enterprise
@@ -3739,9 +3740,25 @@ model ChannelConnection {
   // (owner, 2026-11-07; DECISIONS.md). Defaults to the private side.
   managedBy    String     @default("ENTERPRISE")
 
-  // The long-lived credential. ENCRYPTED AT REST via src/lib/secret-crypto.ts, exactly
-  // like the SMTP/SFTP secrets in EnterpriseSettings — encrypt on write, decrypt only at
-  // point of use, never returned to the client (the API redacts it with SECRET_MASK).
+  // Set when the connection runs on a platform-wide vendor account instead of credentials of
+  // its own. Restrict: an account in use cannot be deleted from under its properties.
+  accountId String?
+  account   ChannelProviderAccount? @relation(fields: [accountId], references: [id], onDelete: Restrict)
+
+  // Whatever this vendor needs to authenticate, as one JSON object whose keys only the
+  // provider understands. ENCRYPTED AT REST via src/lib/secret-crypto.ts, exactly like the
+  // SMTP/SFTP secrets in EnterpriseSettings: encrypt on write, decrypt only at point of use,
+  // never returned to the client. Read and written only through
+  // src/lib/channels/core/credentials.ts.
+  credentials String?
+
+  // Verifies inbound webhooks from vendors that sign them. Encrypted. Null for vendors
+  // authenticated by the secret in the URL (webhookTokenHash).
+  webhookSecret String?
+
+  // The token columns `credentials` replaces. Kept for one release: still written, so a
+  // rollback keeps working, and read only while `credentials` is empty. To be dropped once
+  // every connection has `credentials` (CHANNEL_PROVIDERS_PLAN.md, Phase 2).
   //
   // Beds24 refresh tokens do not expire, BUT die if unused for 30 days — so a connection
   // that is simply idle will silently break. lastTokenRefreshAt is what makes that
@@ -3798,6 +3815,7 @@ model ChannelConnection {
   updatedAt DateTime @updatedAt
 
   syncLogs        ChannelSyncLog[]
+  pushBatches     ChannelPushBatch[]
   propertyLinks   ChannelPropertyLink[]
   inboundBookings ChannelInboundBooking[]
 
@@ -3867,17 +3885,64 @@ model ChannelRoomTypeMap {
 
 // ostastay RatePlan ↔ channel-manager price/rate. Optional: a property can push availability
 // with a single default rate before rate mapping is set up, so this does not gate readiness.
+//
+// roomTypeId is null for a vendor with one external rate per plan (Beds24's price slots). A
+// vendor whose rate plans each belong to one room type has a row per (plan, room type).
 model ChannelRatePlanMap {
   id     String              @id @default(uuid())
   linkId String
   link   ChannelPropertyLink @relation(fields: [linkId], references: [id], onDelete: Cascade)
 
-  ratePlanId String   @unique
+  ratePlanId String
   ratePlan   RatePlan @relation(fields: [ratePlanId], references: [id], onDelete: Cascade)
+
+  roomTypeId String?
+  roomType   RoomType? @relation(fields: [roomTypeId], references: [id], onDelete: Cascade)
 
   externalRateId String
 
   @@unique([linkId, externalRateId])
+  // Created NULLS NOT DISTINCT in the migration (Prisma cannot express it), so a plan still has
+  // at most one row with no room type.
+  @@unique([ratePlanId, roomTypeId])
+  @@index([roomTypeId])
+}
+
+// One vendor account that serves many properties, e.g. the Uppsolut partner key for ZimmerStack.
+// Platform-level: only the Osta console may manage it.
+model ChannelProviderAccount {
+  id            String   @id @default(uuid())
+  provider      String
+  name          String
+  // Same encrypted JSON as ChannelConnection.credentials.
+  credentials   String
+  // Encrypted. Verifies the account's inbound webhooks.
+  webhookSecret String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  connections ChannelConnection[]
+
+  @@unique([provider, name])
+}
+
+// A push the vendor did not simply accept: it is still being processed, or some values were
+// refused. A push confirmed in full on the spot leaves no row.
+model ChannelPushBatch {
+  id             String            @id @default(uuid())
+  connectionId   String
+  connection     ChannelConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  // The vendor's reference to ask about later. Null when the answer was already final.
+  providerRef    String?
+  // PENDING | LANDED | PARTIAL | FAILED
+  state          String
+  // Plain-language reason: which values were refused, or why it failed.
+  refusedSummary String?
+  sentAt         DateTime          @default(now())
+  checkedAt      DateTime?
+
+  @@index([connectionId, sentAt])
+  @@index([state])
 }
 
 // Every exchange with the channel manager, inbound and outbound — the troubleshooting
@@ -4014,22 +4079,29 @@ model ChannelInboundBooking {
 
   // Normalised fields. All nullable: a payload that fails to parse is still stored, and a
   // half-understood booking is more useful than a discarded one.
-  externalRoomId String?
-  roomTypeId     String?
-  roomType       RoomType? @relation(fields: [roomTypeId], references: [id], onDelete: SetNull)
-  propertyId     String?
-  property       Property? @relation(fields: [propertyId], references: [id], onDelete: SetNull)
-  guestFirstName String?
-  guestLastName  String?
-  guestEmail     String?
-  arrival        DateTime?
-  departure      DateTime?
-  adults         Int?
-  children       Int?
-  totalAmount    Float?
-  currency       String?
+  externalRoomId     String?
+  roomTypeId         String?
+  roomType           RoomType? @relation(fields: [roomTypeId], references: [id], onDelete: SetNull)
+  propertyId         String?
+  property           Property? @relation(fields: [propertyId], references: [id], onDelete: SetNull)
+  guestFirstName     String?
+  guestLastName      String?
+  guestEmail         String?
+  arrival            DateTime?
+  departure          DateTime?
+  adults             Int?
+  children           Int?
+  totalAmount        Float?
+  currency           String?
+  // OTA | DIRECT: DIRECT is a booking from the hotel's own website, for vendors that carry them.
+  kind               String    @default("OTA")
+  // The vendor's rate plan. When it is mapped to one of ours, conversion uses that plan
+  // instead of the link's default.
+  externalRatePlanId String?
+  // The vendor's revision number, when it sends one: an older revision arriving late is ignored.
+  externalVersion    Int?
   // The channel's own status word (new, modified, cancelled, ...) as received.
-  channelStatus  String?
+  channelStatus      String?
 
   // Set when the booking could not be placed — unmapped room, unparseable dates, and so on.
   problem String?

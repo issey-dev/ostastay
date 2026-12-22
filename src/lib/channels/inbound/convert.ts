@@ -29,6 +29,24 @@ export type ConvertResult = {
 // 2026-09-06 when the Website API became the second system-driven booking path — one
 // definition each, so the two paths cannot drift.
 
+/** Our rate plan for the vendor's one, when the booking names it and it is mapped. */
+async function mappedRatePlanId(booking: {
+  connectionId: string;
+  externalRatePlanId: string | null;
+  roomTypeId: string | null;
+}): Promise<string | null> {
+  if (!booking.externalRatePlanId) return null;
+  const map = await prisma.channelRatePlanMap.findFirst({
+    where: {
+      externalRateId: booking.externalRatePlanId,
+      link: { connectionId: booking.connectionId },
+      OR: [{ roomTypeId: null }, { roomTypeId: booking.roomTypeId }],
+    },
+    select: { ratePlanId: true },
+  });
+  return map?.ratePlanId ?? null;
+}
+
 /** Convert one booking. Safe to call on any booking in any state — see the file header. */
 export async function convertInboundBooking(bookingId: string): Promise<ConvertResult> {
   const booking = await prisma.channelInboundBooking.findUnique({
@@ -75,7 +93,7 @@ export async function convertInboundBooking(bookingId: string): Promise<ConvertR
       checkInDate: booking.arrival,
       checkOutDate: booking.departure,
       roomTypeId: booking.roomTypeId,
-      ratePlanId: defaults.ratePlanId,
+      ratePlanId: (await mappedRatePlanId(booking)) ?? defaults.ratePlanId,
       adults: booking.adults ?? 1,
       children: booking.children ?? 0,
       mealPlan: defaults.mealPlanCode,

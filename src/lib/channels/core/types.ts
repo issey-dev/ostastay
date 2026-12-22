@@ -44,6 +44,12 @@ export type ParsedBooking = {
   children: number | null;
   totalAmount: number | null;
   currency: string | null;
+  /** DIRECT: made on the hotel's own website. Absent means OTA. */
+  kind?: "OTA" | "DIRECT";
+  /** The vendor's rate plan, when it names one. */
+  externalRatePlanId?: string | null;
+  /** The vendor's revision number for this booking, when it has one. */
+  version?: number | null;
   /** Populated when something required is missing or unusable. */
   problem: string | null;
 };

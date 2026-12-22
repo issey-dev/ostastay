@@ -3,6 +3,13 @@ import { beds24Info } from "@/lib/channels/providers/beds24/info";
 // What the screens need to know about each channel manager: its name and its own wording.
 // Kept apart from registry.ts so browser code never pulls in a vendor's API client.
 
+export type SetupField = {
+  /** The request body key, and the key connect() reads. */
+  key: string;
+  label: string;
+  requiredMessage: string;
+};
+
 export type ProviderInfo = {
   /** Stored on ChannelConnection.provider. */
   id: string;
@@ -13,6 +20,8 @@ export type ProviderInfo = {
   propertyIdExample: string;
   propertyIdPattern?: { regex: RegExp; message: string };
   propertyIdHelp: string;
+  /** What to ask for when connecting; the values go to the provider's connect(). */
+  setupFields: readonly SetupField[];
   /** Where the operator gets the invite code. */
   inviteCodeHelp: string;
   /** Finishes "Copy this now and …". */
@@ -37,12 +46,29 @@ function retiredInfo(id: string, displayName: string): ProviderInfo {
     retired: true,
     propertyIdExample: "",
     propertyIdHelp: "",
+    setupFields: [],
     inviteCodeHelp: "",
     webhookHelp: `paste it into ${displayName}`,
     rateIdColumn: "Channel rate ID",
     rateIdExample: "",
     rateMappingHelp: "",
   };
+}
+
+/** Read this vendor's setup fields out of a request body. */
+export function readSetupInput(
+  providerId: string,
+  body: unknown
+): { ok: true; setup: Record<string, string> } | { ok: false; error: string } {
+  const source = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+  const setup: Record<string, string> = {};
+  for (const field of getProviderInfo(providerId).setupFields) {
+    const value = source[field.key];
+    const text = typeof value === "string" ? value.trim() : "";
+    if (!text) return { ok: false, error: field.requiredMessage };
+    setup[field.key] = text;
+  }
+  return { ok: true, setup };
 }
 
 /** Never throws: an id nobody knows any more is shown as a retired provider. */

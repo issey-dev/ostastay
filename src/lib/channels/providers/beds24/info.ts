@@ -9,6 +9,7 @@ export const beds24Info: ProviderInfo = {
   propertyIdExample: "e.g. 123456",
   propertyIdPattern: { regex: /^\d+$/, message: "The Beds24 property id is a number" },
   propertyIdHelp: "The number shown for this property in Beds24 (Settings → Properties).",
+  setupFields: [{ key: "inviteCode", label: "Invite code", requiredMessage: "An invite code is required" }],
   inviteCodeHelp:
     "In Beds24: Settings → Apps & Integrations → API → Invite codes. Generate a code for this property. An invite code can only be used once.",
   webhookHelp: "paste it into Beds24 (Settings → Properties → Access → Booking webhooks)",

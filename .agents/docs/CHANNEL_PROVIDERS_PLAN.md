@@ -5,10 +5,9 @@ inbound bookings and pending channel changes hold rooms in what is pushed (`sync
 push only on real changes; card data stripped (`core/card-data.ts`, `cardSupplied`, scrub script);
 safe auto-cancel vs flag (`inbound/reconcile.ts`, `pendingAction`), reservation-page
 `ChannelReviewPanel`, edit-form prefill, notifications `CHANNEL_BOOKING_CANCELLED` /
-`CHANNEL_BOOKING_REVIEW`, desk guide section. **Phase 1 built** on `feat/channel-providers-phase-1` (2026-12-22, not yet
-merged): vendor code in `providers/<vendor>/`, shared types in `core/`, screen wording in
-`providers/info.ts`, no default provider, retired stand-ins (`providers/retired.ts`), boundary
-test. Phases 2-6 not started. All owner questions
+`CHANNEL_BOOKING_REVIEW`, desk guide section. **Phase 1 merged** 2026-12-22 (PR 109, no version bump). **Phase 2
+built** on `feat/channel-providers-phase-2` (2026-12-22, not yet merged): see "Phase 2 as built".
+Phases 3-6 not started. All owner questions
 answered 2026-11-23. Written 2026-11-23 against master @ 4200eb68 (v9.10.0).
 
 ## Goal
@@ -50,7 +49,8 @@ registry line**, with no edits to the sync engine, jobs, routes or screens.
 
 ## Where the seam was Beds24-shaped
 
-B, G and H were closed in Phase 1; the rest are Phase 2 onwards.
+B, G and H were closed in Phase 1; A, C, D and E in Phase 2. F and the partner-account screens (I)
+are Phases 4 and 5.
 
 | # | Assumption | Where | Why it blocks other vendors |
 |---|---|---|---|
@@ -210,6 +210,33 @@ partner-account provider can add its property header (ZimmerStack `X-ZS-Property
   existing rows in a migration.
 - Replace every `refreshToken != null` check with `hasCredentials(connection)`.
 
+### Phase 2 as built
+
+Where it differs from the sketch above, this is what the code does.
+
+- **Auth:** `connect(input)`, `authorize(creds)`, `checkCredentials(creds)`, `credentialHealth()`.
+  The engine calls `getProviderContext(connectionId)` (`connection.ts`), which returns the usable
+  key plus the log sink and external property id for every provider call.
+- **Credentials** are read and written only in `core/credentials.ts`. The migration cannot move
+  the old tokens (they are encrypted with a key SQL does not have), so a connection is moved the
+  next time its token is renewed. `refreshToken` / `accessToken` / `accessTokenExpiresAt` are still
+  written for one release. **Before dropping them**, check on production that no row has
+  `credentials IS NULL AND "refreshToken" IS NOT NULL`. After a rollback in which someone
+  re-authorized, clear `credentials` on that connection before rolling forward again.
+- **Renewed credentials are saved only if the stored ones have not changed meanwhile**
+  (`recordOutcome`), so a renewal can never undo a re-authorize.
+- **Pushes:** `CONFIRMED` leaves no row. `PENDING` and `PARTIAL` are kept in `ChannelPushBatch`; the
+  `channel-push-check` job asks again each run and gives up after 24 hours. `PushResult` gained
+  `SENT` and `PARTIAL`. Showing batches in the Hub is Phase 5.
+- **Rate maps:** unique on `(ratePlanId, roomTypeId)`, created `NULLS NOT DISTINCT` by hand in the
+  migration because Prisma cannot express it. The per-room-type mapping screen is Phase 5.
+- **Inbound:** an older `externalVersion` is ignored (`STALE`). A mapped `externalRatePlanId` picks
+  the rate plan; the meal plan still comes from the link's defaults.
+- **Setup fields** are in `providers/info.ts` (`setupFields`) and read by the API routes; the
+  connect forms still draw the invite-code field themselves until Phase 5.
+- **Left for the phase that uses them:** rate-limit columns on `ChannelProviderAccount` and
+  `verifyWebhook` / `webhookPropertyId` / `fetchCatalog` (4), `acknowledgeBooking` and the PULL methods (3).
+
 ### Engine changes
 
 - **Push:** `push()` returns an outcome. DEFERRED results write a `ChannelPushBatch`; a new
@@ -247,7 +274,7 @@ Each phase ships on its own branch, tests green, no behaviour change for Beds24 
 |---|---|---|
 | **0. Shared safety fixes** | Inbound `RECEIVED` bookings reduce pushed availability (in `sync.ts` only, not the shared `availability.ts` the desk uses); ingest triggers immediate push; safe auto-cancel vs flag, changes flagged with one-click Apply | Tests: a received-but-unconverted booking lowers the pushed count and nothing the desk sees changes; a safe cancellation cancels the reservation; each unsafe condition (checked in, folio posting, staff edit, linked add-on) flags instead; a date change is flagged, never applied |
 | **1. Clean the seam (built)** | Move shared types/errors to `core/`; Beds24 files into `providers/beds24/`; remove direct Beds24 imports from routes and `hub-overview.ts`; `hasCredentials()`; required `parse`; UI strings via `displayName`; drop the `"BEDS24"` schema default and `DEFAULT_PROVIDER_ID`; retired registry entries so `getProvider()` never throws for history | `grep -r "channels/beds24" src` hits only `providers/beds24/`; all existing tests pass unchanged |
-| **2. Widen the interface + schema** | Capabilities, `connect`/`getAuthHeader`, `PushOutcome`, `credentials` blob, `ChannelProviderAccount`, `ChannelPushBatch`, per-room-type rate maps, inbound `kind`/`version`; Beds24 adapted to it | Beds24 sandbox/fixture tests pass; data migration keeps existing connections working |
+| **2. Widen the interface + schema (built)** | Capabilities, `connect`/`getAuthHeader`, `PushOutcome`, `credentials` blob, `ChannelProviderAccount`, `ChannelPushBatch`, per-room-type rate maps, inbound `kind`/`version`; Beds24 adapted to it | Beds24 sandbox/fixture tests pass; data migration keeps existing connections working |
 | **3. Provider contract test suite + fake vendor + boundary test** | (a) One suite run against every registered provider with fixtures: payload never sends unpriced nights as 0, closed nights close, excluded room types absent, parse round-trips, cancellation words, webhook verify rejects tampered/old bodies, credentials never in logs, card fields never survive `parseBooking` or `rawPayload`. (b) `tests/channels/fake-provider.ts`: the awkward fake (principle 5), registered only in tests, run through push, poll, webhook, ack and PULL paths end to end. (c) Boundary test (principle 4; built in Phase 1, `tests/business-rules/channel-provider-boundary.test.ts`). Engine gains the generic pieces the fake needs: ack after store, PULL ARI endpoint `/api/channels/ari/p/[providerId]`, per-unit and per-occupancy plan shapes | Beds24 and the fake both pass; boundary test green; suite is the gate for ZimmerStack |
 | **4. ZimmerStack provider (sandbox)** | Client (Bearer key, `X-ZS-Property`, idempotency keys, pacing, `RateLimit` headers), payloads for availability/rates/restrictions with ranges + 1,000-update cap, batch check, catalog, OTA + direct webhooks (Standard Webhooks HMAC, 5-min window, dedupe on id, version order), poll fallback, `toConnectionError` for its error codes (`RATE_OUT_OF_BAND`, `SCOPE_MISSING`, ...) | Contract suite passes; end-to-end in ZimmerStack sandbox incl. simulated outage/throttle and a website booking arriving between two pushes |
 | **5. Setup UI + partner account** | ZimmerStack add-on switch in the Osta console licence screen (next to Spa/Excursions); provider picker in the Osta console Connect (ZimmerStack shown only when the add-on is on); Osta console screen for the ZimmerStack company key and webhook secret; optional "add hotel to ZimmerStack" via `POST /properties`; go-live readiness check shown in Hub | A property can be connected to ZimmerStack from the UI without touching the DB |
