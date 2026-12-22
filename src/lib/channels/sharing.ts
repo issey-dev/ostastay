@@ -31,6 +31,8 @@ export type PublicPropertyLink = {
   id: string;
   connectionId: string;
   connectionName: string;
+  /** ChannelConnection.provider: the screens take their vendor wording from it. */
+  provider: string;
   propertyId: string;
   propertyName: string;
   externalPropertyId: string;
@@ -78,7 +80,7 @@ export async function listPropertyLinks(enterpriseId: string, onlyPropertyId?: s
   const links = await prisma.channelPropertyLink.findMany({
     where: { connection: { enterpriseId }, ...(onlyPropertyId ? { propertyId: onlyPropertyId } : {}) },
     include: {
-      connection: { select: { id: true, name: true } },
+      connection: { select: { id: true, name: true, provider: true } },
       property: { select: { id: true, name: true } },
       roomTypeMaps: true,
       ratePlanMaps: true,
@@ -121,6 +123,7 @@ export async function listPropertyLinks(enterpriseId: string, onlyPropertyId?: s
         id: link.id,
         connectionId: link.connection.id,
         connectionName: link.connection.name,
+        provider: link.connection.provider,
         propertyId: link.property.id,
         propertyName: link.property.name,
         externalPropertyId: link.externalPropertyId,
@@ -239,7 +242,7 @@ export async function setRatePlanMapping(params: {
 
   // What counts as a valid external rate id is provider-specific — Beds24 exposes SIXTEEN
   // NUMBERED PRICE SLOTS (price1..price16) rather than named rates, so a mapping stores a
-  // slot number there, not an arbitrary id (see src/lib/channels/payload.ts). Dispatched
+  // slot number there, not an arbitrary id (see providers/beds24/payload.ts). Dispatched
   // through the link's own connection so a differently-shaped provider validates by its own
   // rule without this function needing to know about it.
   const provider = getProvider(link.connection.provider);

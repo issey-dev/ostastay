@@ -22,7 +22,7 @@ import { toast } from "@/lib/toast"
 //
 // Shared by both the Inventory tab (framed as "resync availability") and the Rate Plan tab
 // (framed as "send prices") — Beds24 has no separate rates endpoint; availability and prices
-// for a room always travel together in one calendar payload (src/lib/channels/payload.ts), so
+// for a room always travel together in one calendar payload (providers/beds24/payload.ts), so
 // there is genuinely one push to preview and send, not two.
 
 const DAY_MS = 86_400_000

@@ -1,18 +1,21 @@
 # Channel Providers Plan: ZimmerStack now, any channel manager later
 
-Status: **Phase 0 built** on `feat/channel-providers-phase-0` (2026-11-23, not yet merged): pending
+Status: **Phase 0 released** in 9.13.0 (merged to `master`): pending
 inbound bookings and pending channel changes hold rooms in what is pushed (`sync.ts`); immediate
 push only on real changes; card data stripped (`core/card-data.ts`, `cardSupplied`, scrub script);
 safe auto-cancel vs flag (`inbound/reconcile.ts`, `pendingAction`), reservation-page
 `ChannelReviewPanel`, edit-form prefill, notifications `CHANNEL_BOOKING_CANCELLED` /
-`CHANNEL_BOOKING_REVIEW`, desk guide section. Phases 1-6 not started. All owner questions
+`CHANNEL_BOOKING_REVIEW`, desk guide section. **Phase 1 built** on `feat/channel-providers-phase-1` (2026-12-22, not yet
+merged): vendor code in `providers/<vendor>/`, shared types in `core/`, screen wording in
+`providers/info.ts`, no default provider, retired stand-ins (`providers/retired.ts`), boundary
+test. Phases 2-6 not started. All owner questions
 answered 2026-11-23. Written 2026-11-23 against master @ 4200eb68 (v9.10.0).
 
 ## Goal
 
 Let each property choose its channel manager. ZimmerStack is added as the second, cheaper
-option. Beds24 stays for now but **may be removed entirely later** (owner, 2026-11-23), so a
-vendor must be as easy to remove as to add (see "Removing a vendor"). A third (or fourth) vendor must be **one new provider folder plus a
+option. **Beds24 stays alongside it** (owner, 2026-12-22, replacing the 2026-11-23 note that it
+might be dropped). A vendor must still be as easy to remove as to add (see "Removing a vendor"). A third (or fourth) vendor must be **one new provider folder plus a
 registry line**, with no edits to the sync engine, jobs, routes or screens.
 
 ## Principles
@@ -45,7 +48,9 @@ registry line**, with no edits to the sync engine, jobs, routes or screens.
 - Push, poll, ingest, convert and the webhook route already resolve the provider via
   `getProvider()`.
 
-## Where the seam is still Beds24-shaped
+## Where the seam was Beds24-shaped
+
+B, G and H were closed in Phase 1; the rest are Phase 2 onwards.
 
 | # | Assumption | Where | Why it blocks other vendors |
 |---|---|---|---|
@@ -241,30 +246,30 @@ Each phase ships on its own branch, tests green, no behaviour change for Beds24 
 | Phase | Work | Done when |
 |---|---|---|
 | **0. Shared safety fixes** | Inbound `RECEIVED` bookings reduce pushed availability (in `sync.ts` only, not the shared `availability.ts` the desk uses); ingest triggers immediate push; safe auto-cancel vs flag, changes flagged with one-click Apply | Tests: a received-but-unconverted booking lowers the pushed count and nothing the desk sees changes; a safe cancellation cancels the reservation; each unsafe condition (checked in, folio posting, staff edit, linked add-on) flags instead; a date change is flagged, never applied |
-| **1. Clean the seam** | Move shared types/errors to `core/`; Beds24 files into `providers/beds24/`; remove direct Beds24 imports from routes and `hub-overview.ts`; `hasCredentials()`; required `parse`; UI strings via `displayName`; drop the `"BEDS24"` schema default and `DEFAULT_PROVIDER_ID`; retired registry entries so `getProvider()` never throws for history | `grep -r "channels/beds24" src` hits only `providers/beds24/`; all existing tests pass unchanged |
+| **1. Clean the seam (built)** | Move shared types/errors to `core/`; Beds24 files into `providers/beds24/`; remove direct Beds24 imports from routes and `hub-overview.ts`; `hasCredentials()`; required `parse`; UI strings via `displayName`; drop the `"BEDS24"` schema default and `DEFAULT_PROVIDER_ID`; retired registry entries so `getProvider()` never throws for history | `grep -r "channels/beds24" src` hits only `providers/beds24/`; all existing tests pass unchanged |
 | **2. Widen the interface + schema** | Capabilities, `connect`/`getAuthHeader`, `PushOutcome`, `credentials` blob, `ChannelProviderAccount`, `ChannelPushBatch`, per-room-type rate maps, inbound `kind`/`version`; Beds24 adapted to it | Beds24 sandbox/fixture tests pass; data migration keeps existing connections working |
-| **3. Provider contract test suite + fake vendor + boundary test** | (a) One suite run against every registered provider with fixtures: payload never sends unpriced nights as 0, closed nights close, excluded room types absent, parse round-trips, cancellation words, webhook verify rejects tampered/old bodies, credentials never in logs, card fields never survive `parseBooking` or `rawPayload`. (b) `tests/channels/fake-provider.ts`: the awkward fake (principle 5), registered only in tests, run through push, poll, webhook, ack and PULL paths end to end. (c) Boundary test (principle 4). Engine gains the generic pieces the fake needs: ack after store, PULL ARI endpoint `/api/channels/ari/p/[providerId]`, per-unit and per-occupancy plan shapes | Beds24 and the fake both pass; boundary test green; suite is the gate for ZimmerStack |
+| **3. Provider contract test suite + fake vendor + boundary test** | (a) One suite run against every registered provider with fixtures: payload never sends unpriced nights as 0, closed nights close, excluded room types absent, parse round-trips, cancellation words, webhook verify rejects tampered/old bodies, credentials never in logs, card fields never survive `parseBooking` or `rawPayload`. (b) `tests/channels/fake-provider.ts`: the awkward fake (principle 5), registered only in tests, run through push, poll, webhook, ack and PULL paths end to end. (c) Boundary test (principle 4; built in Phase 1, `tests/business-rules/channel-provider-boundary.test.ts`). Engine gains the generic pieces the fake needs: ack after store, PULL ARI endpoint `/api/channels/ari/p/[providerId]`, per-unit and per-occupancy plan shapes | Beds24 and the fake both pass; boundary test green; suite is the gate for ZimmerStack |
 | **4. ZimmerStack provider (sandbox)** | Client (Bearer key, `X-ZS-Property`, idempotency keys, pacing, `RateLimit` headers), payloads for availability/rates/restrictions with ranges + 1,000-update cap, batch check, catalog, OTA + direct webhooks (Standard Webhooks HMAC, 5-min window, dedupe on id, version order), poll fallback, `toConnectionError` for its error codes (`RATE_OUT_OF_BAND`, `SCOPE_MISSING`, ...) | Contract suite passes; end-to-end in ZimmerStack sandbox incl. simulated outage/throttle and a website booking arriving between two pushes |
 | **5. Setup UI + partner account** | ZimmerStack add-on switch in the Osta console licence screen (next to Spa/Excursions); provider picker in the Osta console Connect (ZimmerStack shown only when the add-on is on); Osta console screen for the ZimmerStack company key and webhook secret; optional "add hotel to ZimmerStack" via `POST /properties`; go-live readiness check shown in Hub | A property can be connected to ZimmerStack from the UI without touching the DB |
 | **6. Pilot** | The current test customer (or a sandbox clone of their setup) runs on ZimmerStack; daily cross-check of OTA extranets for 2 weeks | No missed or double bookings; refused values visible in Logs |
 
-## Removing a vendor (Beds24 may be dropped entirely)
+## Removing a vendor
 
-Owner, 2026-11-23: working with Beds24 has not been easy and it **may be removed completely**
-later. So a vendor must be as easy to remove as to add, and Beds24 gets no new investment.
+Owner, 2026-12-22: **both Beds24 and ZimmerStack are kept**; no removal is planned. A vendor must
+still be as easy to remove as to add, and Beds24 gets no new investment (owner, 2026-11-23).
 
 **Design rules that make removal cheap**
 
-- **No vendor is the default.** Today `ChannelConnection.provider` defaults to `"BEDS24"` and
-  `createConnection` falls back to `DEFAULT_PROVIDER_ID`. Phase 1 removes both: the provider is
-  always chosen explicitly. Otherwise removing Beds24 silently changes what "no choice" means.
+- **No vendor is the default** (since Phase 1). `ChannelConnection.provider` has no default and
+  `createConnection` requires one: the provider is always chosen explicitly. The connect forms
+  send the only active vendor until the picker arrives in Phase 5. Otherwise removing Beds24 silently changes what "no choice" means.
 - **No vendor-named columns or tables.** Credentials move into the `credentials` blob (Phase 2);
   rate-limit fields stay generic. Nothing in the schema says Beds24 except stored data values.
 - **History survives the vendor.** Sync logs and inbound bookings of a removed vendor must still
   display. The registry keeps a **retired entry** (`{ id, displayName, retired: true }`, no code
-  behind it); `getProvider()` returns it for display and every action refuses with "This channel
-  manager is no longer supported". Today `getProvider()` throws on an unknown id, which would
-  break the Logs screen and the inbound bookings list the day Beds24 is deleted.
+  behind it, `RETIRED_PROVIDERS` in `providers/info.ts`); `getProvider()` returns a stand-in for
+  display and every action refuses with "This channel manager is no longer supported". An
+  unknown id is treated the same way; `getProvider()` never throws.
 - **Vendor text lives with the vendor.** UI labels, help text and error wording come from the
   provider. The docs portal pages that name Beds24 (6 files under `src/app/docs`) become a page per
   vendor, so dropping one is dropping its page.
@@ -289,7 +294,7 @@ later. So a vendor must be as easy to remove as to add, and Beds24 gets no new i
    difference the list does not cover means widening the interface first, in its own PR,
    proven with the fake vendor.
 1. Create `providers/<vendor>/` implementing `ChannelProvider`; declare honest capabilities.
-2. Add it to `PROVIDERS` in `registry.ts`.
+2. Add it to `PROVIDERS` in `registry.ts` and its wording to `ACTIVE_PROVIDER_INFO` in `info.ts`.
 3. Add fixtures and run the provider contract suite until it passes.
 4. If `partnerAccount`, add its account in the Osta console. If `SIGNATURE`, set the webhook
    secret. Nothing else changes.

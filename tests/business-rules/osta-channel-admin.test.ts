@@ -162,7 +162,7 @@ describe("Osta platform channel administration", () => {
       new Request("http://localhost", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ propertyId: "any", externalPropertyId: "1", name: "X", inviteCode: "code" }),
+        body: JSON.stringify({ provider: "BEDS24", propertyId: "any", externalPropertyId: "1", name: "X", inviteCode: "code" }),
       })
     );
     expect(create.status).toBe(403);
@@ -205,7 +205,7 @@ describe("Osta platform channel administration", () => {
       new Request("http://localhost", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ propertyId: property.id, externalPropertyId: "778899", name: "Master-set", inviteCode: "invite-1" }),
+        body: JSON.stringify({ provider: "BEDS24", propertyId: property.id, externalPropertyId: "778899", name: "Master-set", inviteCode: "invite-1" }),
       })
     );
     expect(res.status).toBe(201);
@@ -238,7 +238,7 @@ describe("Osta platform channel administration", () => {
       new Request("http://localhost", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ propertyId: ostaProperty.id, externalPropertyId: "1", name: "Nope", inviteCode: "invite-x" }),
+        body: JSON.stringify({ provider: "BEDS24", propertyId: ostaProperty.id, externalPropertyId: "1", name: "Nope", inviteCode: "invite-x" }),
       })
     );
     // Osta has no operational properties — a connection there can only be a mistake.

@@ -1,13 +1,14 @@
 import type { ChannelConnection } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { encryptSecret, decryptSecret } from "@/lib/secret-crypto";
-import type { ChannelLogSink, RateLimitInfo } from "@/lib/channels/beds24";
-import { getProvider, DEFAULT_PROVIDER_ID } from "@/lib/channels/providers/registry";
+import type { ChannelLogSink, RateLimitInfo } from "@/lib/channels/core/types";
+import { hasCredentials } from "@/lib/channels/core/credentials";
+import { getProvider, isConnectableProvider } from "@/lib/channels/providers/registry";
 import { assertChannelCapacity } from "@/lib/license";
 import { ForbiddenError } from "@/lib/scope";
 
 /**
- * Build the sink that turns a Beds24 exchange into a ChannelSyncLog row.
+ * Build the sink that turns a channel-manager exchange into a ChannelSyncLog row.
  *
  * Entries arrive ALREADY REDACTED from the client (see src/lib/channels/redact.ts) — this
  * only adds the scoping columns. Nothing here should ever re-introduce raw request or
@@ -55,7 +56,7 @@ export function makeLogSink(params: {
 
     // Passively captured off whichever call happened to carry it — there is no separate
     // "check the rate limit" request. Any exchange that didn't report it (e.g. a network
-    // failure that never reached Beds24) simply has nothing to read.
+    // failure that never reached the vendor) simply has nothing to read.
     if (!entry.rateLimit) return;
     if (params.connectionId) {
       const { total, remaining, resetsInSec } = entry.rateLimit;
@@ -76,7 +77,7 @@ export function makeLogSink(params: {
   };
 }
 
-// Service layer between the Hub's API routes and the Beds24 client. Owns the two things
+// Service layer between the Hub's API routes and the vendor clients. Owns the two things
 // the routes must never do themselves: encryption-at-rest of the credentials, and keeping
 // ChannelConnection.status honest. See .agents/docs/HUB_CHANNEL_MANAGER_PLAN.md.
 //
@@ -128,7 +129,7 @@ export type PublicConnection = {
   needsKeepAlive: boolean;
   refreshTokenIdleDays: number;
   createdAt: string;
-  /** Last-observed Beds24 rate-limit state — null until the first real API call. */
+  /** Last-observed rate-limit state — null until the first real API call. */
   rateLimitTotal: number | null;
   rateLimitRemaining: number | null;
   rateLimitResetsAt: string | null;
@@ -147,13 +148,13 @@ export function toPublicConnection(c: ChannelConnection): PublicConnection {
     provider: c.provider,
     name: c.name,
     status: c.status,
-    hasCredentials: !!c.refreshToken,
+    hasCredentials: hasCredentials(c),
     lastTokenRefreshAt: c.lastTokenRefreshAt?.toISOString() ?? null,
     lastHealthCheckAt: c.lastHealthCheckAt?.toISOString() ?? null,
     lastError: c.lastError,
     hasWebhook: !!c.webhookTokenHash,
     daysUntilRefreshTokenExpiry: provider.daysUntilRefreshTokenExpiry(c.lastTokenRefreshAt),
-    needsKeepAlive: !!c.refreshToken && provider.needsKeepAlive(c.lastTokenRefreshAt),
+    needsKeepAlive: hasCredentials(c) && provider.needsKeepAlive(c.lastTokenRefreshAt),
     refreshTokenIdleDays: provider.refreshTokenIdleDays,
     createdAt: c.createdAt.toISOString(),
     rateLimitTotal: c.rateLimitTotal,
@@ -177,7 +178,7 @@ export type PlatformConnection = PublicConnection & {
   managedBy: typeof MANAGED_BY.OSTA;
   enterprise: { id: string; name: string; slug: string };
   property: { id: string; name: string; code: string };
-  /** The Beds24 property id linked when the connection was created. */
+  /** The channel-manager property id linked when the connection was created. */
   externalPropertyId: string | null;
 };
 
@@ -234,11 +235,11 @@ export async function listAllConnections(): Promise<(PlatformConnection | Restri
 }
 
 /**
- * Create a connection from a one-time Beds24 invite code.
+ * Create a connection from a one-time invite code.
  *
  * The exchange happens BEFORE the row is written, deliberately: a saved-but-unusable
  * connection is worse than no connection, because the Hub would then report a credential
- * it cannot actually authenticate with. If Beds24 rejects the code, nothing is persisted
+ * it cannot actually authenticate with. If the vendor rejects the code, nothing is persisted
  * and the operator sees the real reason.
  *
  * Invite codes are single-use, so a failure after a successful exchange would strand the
@@ -247,17 +248,18 @@ export async function listAllConnections(): Promise<(PlatformConnection | Restri
 export async function createConnection(params: {
   /** The one property this connection serves — its enterprise is taken from it. */
   propertyId: string;
-  /** That property's id in the channel manager (Beds24 propertyId), linked in the same step. */
+  /** That property's id in the channel manager (e.g. Beds24 propertyId), linked in the same step. */
   externalPropertyId: string;
   name: string;
   inviteCode: string;
-  /** Which channel manager this connection talks to. Defaults to Beds24 — the only
-   *  provider registered today — but every caller is free to name another once one exists. */
-  provider?: string;
+  /** Which channel manager this connection talks to. Always chosen by the caller: there is
+   *  no default, so adding or removing a vendor can never change what an omission means. */
+  provider: string;
   /** OSTA from the Osta console (master account); ENTERPRISE (default) from the Hub. */
   managedBy?: (typeof MANAGED_BY)[keyof typeof MANAGED_BY];
 }): Promise<PublicConnection> {
-  const { propertyId, externalPropertyId, name, inviteCode, provider: providerId = DEFAULT_PROVIDER_ID, managedBy = MANAGED_BY.ENTERPRISE } = params;
+  const { propertyId, externalPropertyId, name, inviteCode, provider: providerId, managedBy = MANAGED_BY.ENTERPRISE } = params;
+  if (!isConnectableProvider(providerId)) throw new ForbiddenError("Choose a supported channel manager");
   const provider = getProvider(providerId);
 
   // Everything that could refuse the connection is checked BEFORE the invite code is
@@ -403,7 +405,7 @@ export async function getValidAccessToken(connectionId: string): Promise<string>
 
 /**
  * Exercise the credentials and record the outcome. Health is OBSERVED, never assumed:
- * status only becomes CONNECTED because a real Beds24 call just succeeded. Doubles as the
+ * status only becomes CONNECTED because a real call just succeeded. Doubles as the
  * keep-alive, since a successful refresh resets the idle clock.
  */
 export async function testConnection(connectionId: string): Promise<PublicConnection> {
@@ -521,9 +523,9 @@ export async function setPollLookbackHours(connectionId: string, hours: number |
 }
 
 /**
- * Should a real Beds24 call be skipped right now to protect the account's shared credit
+ * Should a real call be skipped right now to protect the account's shared credit
  * pool? Only true while the LAST OBSERVED reset window is still in the future — once it has
- * passed, Beds24 itself would have replenished the credits, so an old "remaining" number
+ * passed, the vendor itself would have replenished the credits, so an old "remaining" number
  * must not keep pausing calls indefinitely.
  */
 export function isRateLimitPaused(c: {

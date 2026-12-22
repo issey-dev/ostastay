@@ -11,6 +11,7 @@ import { EmptyState } from "@/components/ui/empty-state"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ErrorState } from "@/components/ui/error-state"
 import { toast } from "@/lib/toast"
+import { getProviderInfo } from "@/lib/channels/providers/info"
 import { RoomTypeTab, type RoomTypeMap } from "@/components/hub/mapping/room-type-tab"
 import { RatePlanTab, type RatePlanMap } from "@/components/hub/mapping/rate-plan-tab"
 import { InventoryTab } from "@/components/hub/mapping/inventory-tab"
@@ -29,14 +30,14 @@ import { DefaultsTab } from "@/components/hub/mapping/defaults-tab"
 //   Defaults   — what to fill in in an inbound booking when the channel does not say
 //                (rate plan, meal plan) — see src/lib/channels/defaults.ts.
 //
-// The provider is deliberately never named in any of this UI beyond "the channel manager" —
-// a connection's `provider` column is what lets it be Beds24 today and something else
-// tomorrow without this screen changing at all.
+// Vendor wording (what a rate id is, what the ids are called) comes from the connection's
+// own provider through getProviderInfo(), so this screen does not change per vendor.
 
 type PropertyLink = {
   id: string
   connectionId: string
   connectionName: string
+  provider: string
   propertyId: string
   propertyName: string
   externalPropertyId: string
@@ -95,7 +96,7 @@ export function MappingManager({ propertyId, canManage }: { propertyId: string; 
       <EmptyState
         icon={ArrowLeftRight}
         title="This property is not connected yet"
-        description="Connect this property to your Beds24 account first (Channel Manager page). Once it is connected, its room types and rates can be mapped here."
+        description="Connect this property to your channel manager first (Channel Manager page). Once it is connected, its room types and rates can be mapped here."
       />
     )
   }
@@ -168,6 +169,7 @@ export function MappingManager({ propertyId, canManage }: { propertyId: string; 
 
         <TabsContent value="room-type">
           <RoomTypeTab
+            providerName={getProviderInfo(link.provider).displayName}
             roomTypes={link.roomTypes}
             canManage={canManage}
             onPatch={(payload, msg) => patchLink(link.id, payload, msg)}
@@ -175,6 +177,7 @@ export function MappingManager({ propertyId, canManage }: { propertyId: string; 
         </TabsContent>
         <TabsContent value="rate-plan">
           <RatePlanTab
+            provider={getProviderInfo(link.provider)}
             linkId={link.id}
             propertyName={link.propertyName}
             ratePlans={link.ratePlans}

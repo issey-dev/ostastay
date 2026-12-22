@@ -445,7 +445,7 @@ async function ChannelTab({ enterpriseId }: { enterpriseId: string }) {
       />
       {rows.length > 0 && (
         <p className="text-sm text-muted-foreground">
-          Connections Uppsolut runs are managed from <Link href="/osta/channel-manager" className="text-primary hover:underline">Channel Manager</Link>. A connection on the enterprise&rsquo;s own Beds24 account shows only whether it is running; it is theirs to manage from their Hub.
+          Connections Uppsolut runs are managed from <Link href="/osta/channel-manager" className="text-primary hover:underline">Channel Manager</Link>. A connection on the enterprise&rsquo;s own channel-manager account shows only whether it is running; it is theirs to manage from their Hub.
         </p>
       )}
     </div>

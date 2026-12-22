@@ -150,7 +150,10 @@ export function buildEnterpriseWelcomeEmail(params: {
 export type ChannelAlertConnection = {
   enterpriseName: string
   connectionName: string
+  /** Display name, never the stored id. */
   provider: string
+  /** How long the provider keeps an unused credential alive. */
+  idleDays: number
   error: string | null
 }
 
@@ -158,7 +161,7 @@ export type ChannelAlertConnection = {
  * The channel-manager failure alert — sent to the platform's own ops mailbox, not to the
  * tenant.
  *
- * That recipient choice follows the master-account topology: the Beds24 account belongs to
+ * That recipient choice follows the master-account topology: the channel-manager account belongs to
  * Uppsolut, so a credential that has lapsed is something only we can re-authorize with a
  * fresh invite code. Telling the hotel would be reporting a fault they have no way to fix.
  */
@@ -166,6 +169,12 @@ export function buildChannelAlertEmail(params: { connections: ChannelAlertConnec
   const { connections } = params
   const count = connections.length
   const plural = count === 1 ? "connection" : "connections"
+
+  // One sentence per provider in the alert: how its credentials lapse, and the way back.
+  const idleNotes = [...new Map(connections.filter((c) => c.idleDays > 0).map((c) => [c.provider, c.idleDays]))].map(
+    ([provider, days]) =>
+      `A ${provider} refresh token dies after ${days} days unused and cannot be revived — recovering one needs a fresh invite code entered against the connection in the platform console.`
+  )
 
   const rows = connections
     .map(
@@ -195,8 +204,7 @@ export function buildChannelAlertEmail(params: { connections: ChannelAlertConnec
     </table>
 
     <p style="margin: 0; font-size: 13px; line-height: 1.6; color: #374151;">
-      A Beds24 refresh token dies after 30 days unused and cannot be revived — recovering one
-      needs a fresh invite code entered against the connection in the platform console.
+      ${idleNotes.map(escapeHtml).join("<br />")}
     </p>`
 
   const text = [
@@ -209,8 +217,7 @@ export function buildChannelAlertEmail(params: { connections: ChannelAlertConnec
       (c) => `- ${c.enterpriseName} / ${c.connectionName} (${c.provider}): ${c.error ?? "Unknown error"}`
     ),
     ``,
-    `A Beds24 refresh token dies after 30 days unused and cannot be revived — recovering`,
-    `one needs a fresh invite code entered against the connection in the platform console.`,
+    ...idleNotes,
   ].join("\n")
 
   return {

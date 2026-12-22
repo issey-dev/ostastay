@@ -14,7 +14,7 @@
 import { prisma } from "../../src/lib/db";
 import { ingestBooking } from "../../src/lib/channels/inbound/ingest";
 import { convertInboundBooking } from "../../src/lib/channels/inbound/convert";
-import { beds24Provider } from "../../src/lib/channels/providers/beds24-provider";
+import { beds24Provider } from "../../src/lib/channels/providers/beds24";
 import { resolveBusinessDate } from "../../src/lib/business-date";
 
 const url = process.env.DATABASE_URL ?? "";

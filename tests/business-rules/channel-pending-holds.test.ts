@@ -10,7 +10,7 @@ const { prisma } = await import("@/lib/db");
 const { computeChannelAvailability } = await import("@/lib/channels/sync");
 const { perNightTypeAvailability, formatLocalDay } = await import("@/lib/availability");
 const { ingestBooking } = await import("@/lib/channels/inbound/ingest");
-const { parseBeds24Booking, isCancelledStatus } = await import("@/lib/channels/inbound/parse");
+const { parseBeds24Booking, isCancelledStatus } = await import("@/lib/channels/providers/beds24/parse");
 const { connectProperty, makeChannelProperty } = await import("../helpers/channel");
 
 // Channel Providers plan, Phase 0 gap 1: a channel booking received but not yet converted

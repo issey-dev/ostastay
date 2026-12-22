@@ -41,19 +41,9 @@ export const REFRESH_TOKEN_KEEPALIVE_DAYS = 7;
 // can't have a token expire mid-flight.
 const ACCESS_TOKEN_EXPIRY_SKEW_MS = 5 * 60 * 1000;
 
+import { ChannelApiError, ChannelAuthError } from "@/lib/channels/core/errors";
+import type { ChannelCallLog, ChannelLogSink, RateLimitInfo } from "@/lib/channels/core/types";
 import { redactForLog, redactHeaders, redactErrorMessage } from "@/lib/channels/redact";
-
-export class ChannelAuthError extends Error {
-  status = 401;
-}
-export class ChannelApiError extends Error {
-  constructor(
-    message: string,
-    public httpStatus: number
-  ) {
-    super(message);
-  }
-}
 
 export type TokenPair = {
   refreshToken: string;
@@ -74,36 +64,8 @@ type Beds24TokenResponse = {
   error?: string;
 };
 
-// One record of a single exchange, already redacted and safe to persist. The client emits
-// these through a sink rather than writing them itself, so this module keeps no database
-// dependency and stays trivially testable — src/lib/channels/connection.ts supplies the
-// sink that turns them into ChannelSyncLog rows.
 // Beds24's account-wide API credit limit, read straight off every response's headers
-// (confirmed present by the official OpenAPI spec — see .agents/docs/TODO.md). Not queried
-// separately: whatever the most recent real call saw IS the current state.
-export type RateLimitInfo = {
-  total: number;
-  remaining: number;
-  resetsInSec: number;
-};
-
-export type ChannelCallLog = {
-  direction: "OUTBOUND" | "INBOUND";
-  operation: string;
-  endpoint: string;
-  ok: boolean;
-  httpStatus: number | null;
-  latencyMs: number;
-  requestSummary: string;
-  responseSummary: string;
-  errorMessage: string | null;
-  /** Absent when the response carried no rate-limit headers (e.g. a network failure never
-   *  reached Beds24 at all, so there is nothing to read). */
-  rateLimit?: RateLimitInfo | null;
-};
-
-export type ChannelLogSink = (entry: ChannelCallLog) => void | Promise<void>;
-
+// (confirmed present by the official OpenAPI spec — see .agents/docs/TODO.md).
 const RATE_LIMIT_HEADER = "X-FiveMinCreditLimit";
 const RATE_LIMIT_REMAINING_HEADER = "X-FiveMinCreditLimit-Remaining";
 const RATE_LIMIT_RESETS_HEADER = "X-FiveMinCreditLimit-ResetsIn";
@@ -294,7 +256,7 @@ export function authHeader(accessToken: string): Record<string, string> {
  * Push per-date availability to Beds24's calendar.
  *
  * The payload SHAPE is not yet verified against a live account — see the caveat in
- * src/lib/channels/payload.ts. The transport, auth header and error handling here are the
+ * ./payload.ts. The transport, auth header and error handling here are the
  * same ones already proven live by the authentication calls.
  */
 export async function pushCalendar(

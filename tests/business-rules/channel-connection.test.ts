@@ -28,7 +28,7 @@ const { createConnection, toPublicConnection, testConnection, getPropertyConnect
   "@/lib/channels/connection"
 );
 const { daysUntilRefreshTokenExpiry, needsKeepAlive, isAccessTokenStale, REFRESH_TOKEN_IDLE_DAYS } = await import(
-  "@/lib/channels/beds24"
+  "@/lib/channels/providers/beds24/client"
 );
 const connectionsRoute = await import("@/app/api/hub/connections/route");
 const connectionByIdRoute = await import("@/app/api/hub/connections/[id]/route");
@@ -234,6 +234,7 @@ describe("Channel manager connection (Beds24)", () => {
   it("a PROPERTY-scoped admin reads their own property's connection, never another property's", async () => {
     stubBeds24({ refreshToken: "r-own", token: "a-own", expiresIn: 86400 });
     const own = await createConnection({
+      provider: "BEDS24",
       propertyId: scopedPropertyId,
       externalPropertyId: `ext-own-${Date.now()}`,
       name: `Own ${Date.now()}`,

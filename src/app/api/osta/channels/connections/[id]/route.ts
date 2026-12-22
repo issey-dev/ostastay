@@ -3,7 +3,8 @@ import { prisma } from "@/lib/db";
 import { requireSession, requirePermission, toErrorResponse, ForbiddenError } from "@/lib/scope";
 import { logActivity } from "@/lib/activity-log";
 import { reauthorizeConnection, setRateLimitPauseThreshold, setPollLookbackHours, listAllConnections, assertOstaManaged } from "@/lib/channels/connection";
-import { ChannelAuthError, ChannelApiError } from "@/lib/channels/beds24";
+import { ChannelAuthError, ChannelApiError } from "@/lib/channels/core/errors";
+import { getProvider } from "@/lib/channels/providers/registry";
 
 // Osta-console per-connection management — see ../route.ts for why this reaches across
 // tenants and why it is guarded on isInternal + INTEGRATIONS.
@@ -76,7 +77,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
         ctx,
         module: "INTEGRATIONS",
         action: "UPDATE",
-        description: `Set the Beds24 property id of channel manager "${existing.name}" to ${externalPropertyId} — by Osta platform admin`,
+        description: `Set the ${getProvider(existing.provider).displayName} property id of channel manager "${existing.name}" to ${externalPropertyId} — by Osta platform admin`,
         entityType: "ChannelConnection",
         entityId: id,
         targetEnterpriseId: existing.enterpriseId,

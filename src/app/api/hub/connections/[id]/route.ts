@@ -9,7 +9,8 @@ import {
   setPollLookbackHours,
   getPropertyConnection,
 } from "@/lib/channels/connection";
-import { ChannelAuthError, ChannelApiError } from "@/lib/channels/beds24";
+import { ChannelAuthError, ChannelApiError } from "@/lib/channels/core/errors";
+import { getProvider } from "@/lib/channels/providers/registry";
 
 // Per-connection management from the property's own Hub. Each enterprise owns its Beds24
 // account (2026-10-14), so its property admins re-authorize, correct and remove the
@@ -66,7 +67,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
         await prisma.channelPropertyLink.update({ where: { propertyId: existing.propertyId }, data: { externalPropertyId } });
       } catch (e) {
         if (typeof e === "object" && e !== null && "code" in e && e.code === "P2002") {
-          return NextResponse.json({ error: "That Beds24 property id is already linked to another property" }, { status: 409 });
+          return NextResponse.json({ error: `That ${getProvider(existing.provider).displayName} property id is already linked to another property` }, { status: 409 });
         }
         throw e;
       }
@@ -74,7 +75,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
         ctx,
         module: "INTEGRATIONS",
         action: "UPDATE",
-        description: `Set the Beds24 property id of channel manager "${existing.name}" to ${externalPropertyId}`,
+        description: `Set the ${getProvider(existing.provider).displayName} property id of channel manager "${existing.name}" to ${externalPropertyId}`,
         entityType: "ChannelConnection",
         entityId: id,
       });

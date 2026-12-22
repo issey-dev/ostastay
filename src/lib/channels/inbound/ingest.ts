@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db";
 import { perNightTypeAvailability } from "@/lib/availability";
-import { parseBeds24Booking, isCancelledStatus, type ParsedBooking } from "@/lib/channels/inbound/parse";
+import type { ParsedBooking } from "@/lib/channels/core/types";
 import { stripCardData } from "@/lib/channels/core/card-data";
 import { reconcileConvertedBooking } from "@/lib/channels/inbound/reconcile";
 
@@ -94,12 +94,12 @@ export async function ingestBooking(opts: {
   connectionId: string;
   raw: unknown;
   source: IngestSource;
-  /** Defaults to Beds24's parser. Pass the connected provider's own when it differs. */
-  parse?: (raw: unknown) => ParsedBooking;
-  /** Defaults to Beds24's cancellation words. Pass the connected provider's own when it differs. */
-  isCancelled?: (status: string | null) => boolean;
+  /** The connected provider's own parser. */
+  parse: (raw: unknown) => ParsedBooking;
+  /** The connected provider's own cancellation words. */
+  isCancelled: (status: string | null) => boolean;
 }): Promise<IngestResult> {
-  const { enterpriseId, connectionId, source, parse = parseBeds24Booking, isCancelled = isCancelledStatus } = opts;
+  const { enterpriseId, connectionId, source, parse, isCancelled } = opts;
   // Card data is removed BEFORE anything else touches the payload, so neither the parsed
   // fields nor the stored raw body can ever carry it (DECISIONS.md, 2026-11-23). Only the
   // fact that a card was supplied survives, as cardSupplied.
@@ -231,8 +231,8 @@ export async function ingestBookings(opts: {
   connectionId: string;
   bookings: unknown[];
   source: IngestSource;
-  parse?: (raw: unknown) => ParsedBooking;
-  isCancelled?: (status: string | null) => boolean;
+  parse: (raw: unknown) => ParsedBooking;
+  isCancelled: (status: string | null) => boolean;
 }): Promise<IngestResult[]> {
   const results: IngestResult[] = [];
   for (const raw of opts.bookings) {

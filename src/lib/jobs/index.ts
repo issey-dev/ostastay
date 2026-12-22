@@ -4,6 +4,7 @@ import { scanOstaInbox } from "@/lib/notifications/osta-scan";
 import { pruneNotifications } from "@/lib/notifications/retention";
 import { prisma } from "@/lib/db";
 import { runScheduledAudits } from "@/lib/night-audit/scheduled";
+import { HAS_CREDENTIALS_WHERE } from "@/lib/channels/core/credentials";
 import { getProvider } from "@/lib/channels/providers/registry";
 import { testConnection, CONNECTION_STATUS } from "@/lib/channels/connection";
 import { pruneSyncLogs } from "@/lib/channels/sync-log";
@@ -77,7 +78,7 @@ export const channelKeepAliveJob: Job = {
   description: "Refresh channel-manager credentials before they lapse",
   run: async (enterpriseId) => {
     const connections = await prisma.channelConnection.findMany({
-      where: { enterpriseId, refreshToken: { not: null } },
+      where: { enterpriseId, ...HAS_CREDENTIALS_WHERE },
       select: { id: true, name: true, lastTokenRefreshAt: true, provider: true, status: true },
     });
 
@@ -125,7 +126,8 @@ export const channelKeepAliveJob: Job = {
         newlyFailed.map((f) => ({
           enterpriseName: enterprise?.name ?? "Unknown enterprise",
           connectionName: f.name,
-          provider: f.provider,
+          provider: getProvider(f.provider).displayName,
+          idleDays: getProvider(f.provider).refreshTokenIdleDays,
           error: f.error,
         }))
       );
