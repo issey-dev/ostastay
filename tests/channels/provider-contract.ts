@@ -21,6 +21,9 @@ export type ContractFixtures = {
   secrets: string[];
   /** The vendor's successful answer to one call. */
   respond: (url: string) => unknown;
+  /** A body push() accepts and a reference checkPush() accepts, when not just anything will do. */
+  pushBody?: unknown;
+  pushRef?: string;
   /** The vendor's failure body, quoting `message`. */
   failure: (message: string) => unknown;
   /** Two ids the vendor would accept for rooms. */
@@ -69,6 +72,7 @@ export function describeProviderContract(f: ContractFixtures) {
         expect(provider.verifySignature).toBeTypeOf("function");
         expect(provider.webhookPropertyId).toBeTypeOf("function");
       }
+      if (caps.catalog) expect(provider.fetchCatalog).toBeTypeOf("function");
       if (caps.syncDirection === "PULL") {
         expect(provider.parseAriRequest).toBeTypeOf("function");
         expect(provider.renderAriResponse).toBeTypeOf("function");
@@ -85,9 +89,9 @@ export function describeProviderContract(f: ContractFixtures) {
         night("2027-03-03", 1, false, null, f.rateId, caps.pricingModel === "PER_OCCUPANCY"),
         night("2027-03-04", 1, false, null, f.rateId, caps.pricingModel === "PER_OCCUPANCY"),
       ];
-      const type = (externalRoomId: string, name: string) => ({ roomTypeId: name, roomTypeName: name, roomTypeCode: name, externalRoomId, nights });
+      const type = (externalRoomId: string, name: string) => ({ roomTypeId: name, roomTypeName: name, roomTypeCode: name, externalRoomId, rateIds: [f.rateId], nights });
       const plan: ChannelAvailabilityPlan = {
-        linkId: "l", propertyId: "p", propertyName: "P", externalPropertyId: "1", syncEnabled: true, from: "2027-03-01", to: "2027-03-05",
+        linkId: "l", propertyId: "p", propertyName: "P", externalPropertyId: "1", syncEnabled: true, currency: "USD", from: "2027-03-01", to: "2027-03-05",
         roomTypes: f.roomIds.map((id, i) => type(id, `T${i}`)),
         excluded: [{ roomTypeId: "held-back-type", roomTypeName: "Held back", reason: "Held back from sharing" }],
       };
@@ -146,9 +150,10 @@ export function describeProviderContract(f: ContractFixtures) {
         const ctx = { connectionId: "c", externalPropertyId: "1", auth: f.secrets[0], sink };
         await attempt(() => provider.connect(f.setup, sink));
         await attempt(() => provider.checkCredentials(stored, sink));
-        await attempt(() => provider.push([], ctx));
+        await attempt(() => provider.push(f.pushBody ?? [], ctx));
         await attempt(() => provider.fetchRecentBookings(new Date(), ctx));
-        if (provider.checkPush) await attempt(() => provider.checkPush!("ref", ctx));
+        if (provider.checkPush) await attempt(() => provider.checkPush!(f.pushRef ?? "ref", ctx));
+        if (provider.fetchCatalog) await attempt(() => provider.fetchCatalog!(ctx));
         if (provider.acknowledgeBooking) await attempt(() => provider.acknowledgeBooking!(f.booking.raw, ctx));
       };
 

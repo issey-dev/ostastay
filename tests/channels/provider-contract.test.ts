@@ -3,6 +3,8 @@ import { PROVIDERS, getProvider } from "@/lib/channels/providers/registry";
 import type { Beds24RoomCalendar } from "@/lib/channels/providers/beds24/payload";
 import { getProviderInfo } from "@/lib/channels/providers/info";
 import { describeProviderContract, type ContractFixtures, type WireNight } from "./provider-contract";
+import type { ZimmerStackPayload } from "@/lib/channels/providers/zimmerstack/push";
+import { signStandardWebhook } from "../helpers/standard-webhook";
 import { FAKE_PULL, FAKE_PUSH, makeFakeProvider, signFake, type FakeCell } from "./fake-provider";
 
 const day = (y: number, m: number, d: number) => new Date(y, m - 1, d);
@@ -83,7 +85,61 @@ const fake = (id: typeof FAKE_PUSH | typeof FAKE_PULL): ContractFixtures => ({
   signedBody: { rawBody: '{"property":"P-9","reservations":[]}', propertyId: "P-9" },
 });
 
-const all = [beds24, fake(FAKE_PUSH), fake(FAKE_PULL)];
+// Their own samples, from the Connect API reference.
+const zimmerStackBooking = {
+  id: 100001, reference: "TEST-ZS-8K3Q2M", version: 1, status: "CONFIRMED", stayStatus: "UPCOMING",
+  channel: { otaName: "MakeMyTrip", otaReservationCode: "TEST-ZS-8K3Q2M", source: "CHANNEL_MANAGER", sourceGroup: "INDIRECT" },
+  stay: { checkIn: "2026-12-24", checkOut: "2026-12-26", nights: 2, dayUse: false },
+  guest: { fullName: "Asha Verma", firstName: "Asha", lastName: "Verma", phone: "+919876500000", email: "asha.verma@example.com", country: "IN", language: "en" },
+  occupancy: { adults: 2, children: 0 },
+  rooms: [{ roomTypeId: 412, ratePlanId: 901, roomTypeName: "Deluxe Garden Room", mealPlan: "CP", adults: 2, children: 0, checkIn: "2026-12-24", checkOut: "2026-12-26", nights: 2, dayUse: false, ratePerNight: 2700, amount: 5400, status: "UPCOMING" }],
+  amounts: { currency: "INR", total: 5400, paid: 0, balanceDue: 5400, paymentCollect: "property" },
+  finance: null, cancellation: null,
+};
+const eachDay = (from: string, to: string) => {
+  const out: string[] = [];
+  for (let t = Date.parse(from); t <= Date.parse(to); t += 86_400_000) out.push(new Date(t).toISOString().slice(0, 10));
+  return out;
+};
+
+const zimmerStack: ContractFixtures = {
+  provider: getProvider("ZIMMERSTACK"),
+  setup: { apiKey: "zsk_test_abcdefghijklmnopqrstuvwxyz" },
+  secrets: ["zsk_test_abcdefghijklmnopqrstuvwxyz"],
+  respond: (url) => ({ statuscode: 200, message: "OK", data: url.includes("-bookings") ? { items: [], more: false } : url.includes("/batches/") ? { status: "landed" } : { batchId: "b1", rejected: [], roomTypes: [], ratePlans: [] } }),
+  failure: (message) => ({ statuscode: 400, message, data: {} }),
+  pushBody: { availability: [{ roomTypeId: 412, dateFrom: "2027-03-01", dateTo: "2027-03-01", available: 1 }], restrictions: [], rates: [] },
+  pushRef: JSON.stringify({ batches: ["b1"], refused: [] }),
+  roomIds: ["412", "413"],
+  rateId: "901",
+  badRateIds: ["0", "BAR", "9.5", "-1"],
+  readPayload: (payload) => {
+    const p = payload as ZimmerStackPayload;
+    const covering = <T extends { dateFrom: string; dateTo: string }>(list: T[], date: string) => list.filter((u) => u.dateFrom <= date && date <= u.dateTo);
+    return p.availability.flatMap((u) =>
+      eachDay(u.dateFrom, u.dateTo).map((date) => ({
+        externalRoomId: String(u.roomTypeId), date, available: u.available,
+        closed: covering(p.restrictions, date).some((r) => r.stopSell),
+        prices: covering(p.rates, date).map((r) => Number(r.rate)),
+      }))
+    );
+  },
+  booking: {
+    raw: zimmerStackBooking,
+    parsed: {
+      externalBookingId: "100001", externalRoomId: "412", externalRatePlanId: "901", version: 1, kind: "OTA", channelName: "MakeMyTrip",
+      channelStatus: "CONFIRMED", guestFirstName: "Asha", guestLastName: "Verma", guestEmail: "asha.verma@example.com",
+      arrival: day(2026, 12, 24), departure: day(2026, 12, 26), adults: 2, children: 0, totalAmount: 5400, currency: "INR",
+    },
+  },
+  envelope: (items) => ({ items }),
+  cancelledWords: ["CANCELLED"],
+  liveWords: ["CONFIRMED", "NOSHOW"],
+  sign: (rawBody, secret, at) => signStandardWebhook(rawBody, secret, at),
+  signedBody: { rawBody: '{"type":"zimmerstack.ping","property":{"id":61}}', propertyId: "61" },
+};
+
+const all = [beds24, zimmerStack, fake(FAKE_PUSH), fake(FAKE_PULL)];
 
 describe("provider contract coverage", () => {
   it("every registered channel manager runs the contract, and asks the operator for something", () => {

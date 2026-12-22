@@ -1,4 +1,5 @@
 import { beds24Info } from "@/lib/channels/providers/beds24/info";
+import { zimmerStackInfo } from "@/lib/channels/providers/zimmerstack/info";
 
 // What the screens need to know about each channel manager: its name and its own wording.
 // Kept apart from registry.ts so browser code never pulls in a vendor's API client.
@@ -32,7 +33,7 @@ export type ProviderInfo = {
 };
 
 /** Channel managers a property can be connected to. */
-export const ACTIVE_PROVIDER_INFO: readonly ProviderInfo[] = [beds24Info];
+export const ACTIVE_PROVIDER_INFO: readonly ProviderInfo[] = [beds24Info, zimmerStackInfo];
 
 /** Removed channel managers: keep `{ id, displayName }` here when a provider folder is
  *  deleted, so its history still shows its name (CHANNEL_PROVIDERS_PLAN.md, "Removing a

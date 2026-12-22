@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db";
 import { perNightTypeAvailability } from "@/lib/availability";
-import type { ParsedBooking } from "@/lib/channels/core/types";
+import { roomBookingId, type ParsedBooking } from "@/lib/channels/core/types";
 import { stripCardData } from "@/lib/channels/core/card-data";
 import { reconcileConvertedBooking } from "@/lib/channels/inbound/reconcile";
 
@@ -204,7 +204,9 @@ export async function ingestBooking(opts: {
     if (updated.count === 0) {
       return { externalBookingId: parsed.externalBookingId, status: "STALE", inventoryChanged: false, isOverbooking: false };
     }
+    const droppedRooms = await cancelDroppedRooms({ connectionId, parsed, isCancelled });
     const inventoryChanged =
+      droppedRooms ||
       existing.channelStatus !== data.channelStatus ||
       existing.roomTypeId !== data.roomTypeId ||
       existing.arrival?.getTime() !== data.arrival?.getTime() ||
@@ -229,6 +231,17 @@ export async function ingestBooking(opts: {
     };
   }
 
+  // A room that a newer revision already dropped, arriving late: storing it would hold a room
+  // the guest gave up.
+  if (parsed.group && parsed.externalBookingId !== parsed.group.id && data.externalVersion !== null) {
+    const newer = await prisma.channelInboundBooking.count({
+      where: { connectionId, externalBookingId: parsed.group.id, externalVersion: { gt: data.externalVersion } },
+    });
+    if (newer > 0) {
+      return { externalBookingId: parsed.externalBookingId, status: "STALE", inventoryChanged: false, isOverbooking: false };
+    }
+  }
+
   await prisma.channelInboundBooking.create({ data });
   return {
     externalBookingId: parsed.externalBookingId,
@@ -237,6 +250,38 @@ export async function ingestBooking(opts: {
     isOverbooking: overbooking.isOverbooking,
     problem: data.problem ?? undefined,
   };
+}
+
+/**
+ * Rooms stored for this booking that its latest revision no longer has: mark each as cancelled at
+ * the channel, which frees the room or, once it is a reservation, follows the owner's rule for
+ * cancellations (reconcile.ts). Runs once per delivery, with the booking's first room.
+ */
+async function cancelDroppedRooms(opts: {
+  connectionId: string;
+  parsed: ParsedBooking;
+  isCancelled: (status: string | null) => boolean;
+}): Promise<boolean> {
+  const { connectionId, parsed, isCancelled } = opts;
+  const { group } = parsed;
+  if (!group || parsed.externalBookingId !== group.id) return false;
+
+  const kept = new Set(Array.from({ length: group.size }, (_, i) => roomBookingId(group.id, i)));
+  const rooms = await prisma.channelInboundBooking.findMany({
+    where: { connectionId, externalBookingId: { startsWith: `${group.id}#` } },
+    select: { id: true, externalBookingId: true, channelStatus: true, status: true },
+  });
+  let changed = false;
+  for (const room of rooms) {
+    if (kept.has(room.externalBookingId) || isCancelled(room.channelStatus)) continue;
+    await prisma.channelInboundBooking.update({
+      where: { id: room.id },
+      data: { channelStatus: group.cancelledStatus, externalVersion: parsed.version ?? undefined },
+    });
+    if (room.status === "CONVERTED") await reconcileConvertedBooking(room.id);
+    changed = true;
+  }
+  return changed;
 }
 
 /** Ingest a batch, isolating failures so one bad booking cannot drop the rest. */

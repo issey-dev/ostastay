@@ -75,6 +75,12 @@ export type PushCheck =
   | { state: "PARTIAL"; refused: string }
   | { state: "FAILED"; reason: string };
 
+export type ProviderCatalog = {
+  currency: string | null;
+  roomTypes: { id: string; name: string }[];
+  ratePlans: { id: string; name: string; roomTypeId: string }[];
+};
+
 export interface ChannelProvider {
   /** Stored on ChannelConnection.provider. Must match a PROVIDERS entry in registry.ts. */
   readonly id: string;
@@ -106,6 +112,9 @@ export interface ChannelProvider {
   checkPush?(ref: string, ctx: ProviderContext): Promise<PushCheck>;
   /** Is this a usable value for a rate plan's external-id mapping (e.g. Beds24's price1..16 slots)? */
   isValidRateId(value: string): boolean;
+
+  /** Required when capabilities.catalog: the vendor's rooms and rates, to pick from when mapping. */
+  fetchCatalog?(ctx: ProviderContext): Promise<ProviderCatalog>;
 
   // --- Inbound: bookings ---
   fetchRecentBookings(since: Date, ctx: ProviderContext): Promise<unknown>;

@@ -116,6 +116,7 @@ describe("Channel push", () => {
       propertyName: "P",
       externalPropertyId: "x",
       syncEnabled: true,
+      currency: "USD",
       from: "2026-03-01",
       to: "2026-03-04",
       excluded: [{ roomTypeId: "gone", roomTypeName: "Gone", reason: "Not mapped" }],
@@ -125,6 +126,7 @@ describe("Channel push", () => {
           roomTypeName: "A",
           roomTypeCode: "A",
           externalRoomId: "1001",
+          rateIds: [],
           nights: [
             { date: "2026-03-01", available: 2, closed: false, prices: {} },
             { date: "2026-03-02", available: 2, closed: false, prices: {} },

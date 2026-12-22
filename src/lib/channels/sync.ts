@@ -63,6 +63,8 @@ export type ChannelRoomTypePlan = {
   roomTypeName: string;
   roomTypeCode: string;
   externalRoomId: string;
+  /** Every channel rate id mapped for this room type, priced or not. */
+  rateIds: string[];
   nights: ChannelNight[];
   /** For UNIT vendors only. */
   units?: ChannelUnitPlan[];
@@ -74,6 +76,8 @@ export type ChannelAvailabilityPlan = {
   propertyName: string;
   externalPropertyId: string;
   syncEnabled: boolean;
+  /** Every price in the plan is in this currency. */
+  currency: string;
   from: string;
   to: string;
   roomTypes: ChannelRoomTypePlan[];
@@ -112,7 +116,7 @@ export async function computeChannelAvailability(opts: {
     where: { id: linkId },
     include: {
       connection: { select: { enterpriseId: true, provider: true } },
-      property: { select: { id: true, name: true } },
+      property: { select: { id: true, name: true, defaultCurrency: true } },
       roomTypeMaps: true,
     },
   });
@@ -232,6 +236,7 @@ export async function computeChannelAvailability(opts: {
       roomTypeName: rt.name,
       roomTypeCode: rt.code,
       externalRoomId: map.externalRoomId,
+      rateIds: (ratesByRoomType.get(rt.id) ?? []).map((r) => r.externalRateId),
       nights: channelNights,
       ...(inventoryModel === "UNIT"
         ? { units: await assignUnits({ propertyId: link.propertyId, roomTypeId: rt.id, from, to, nights: channelNights }) }
@@ -245,6 +250,7 @@ export async function computeChannelAvailability(opts: {
     propertyName: link.property.name,
     externalPropertyId: link.externalPropertyId,
     syncEnabled: link.syncEnabled,
+    currency: link.property.defaultCurrency,
     from: formatLocalDay(from.getTime()),
     to: formatLocalDay(to.getTime()),
     roomTypes: included,
