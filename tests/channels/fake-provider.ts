@@ -74,6 +74,7 @@ export function makeFakeProvider(id: typeof FAKE_PUSH | typeof FAKE_PULL): Chann
       bookingAck: true,
       inventoryModel: pull ? "UNIT" : "ROOM_TYPE",
       pricingModel: "PER_OCCUPANCY",
+      unpricedNights: "LEFT_AS_IS",
       sendsCardData: true,
     },
 

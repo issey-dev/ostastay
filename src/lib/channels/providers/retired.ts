@@ -31,6 +31,7 @@ export function retiredProvider(id: string, displayName: string): ChannelProvide
       bookingAck: false,
       inventoryModel: "ROOM_TYPE",
       pricingModel: "PER_ROOM",
+      unpricedNights: "LEFT_AS_IS",
       sendsCardData: false,
     },
     rateIdLabel: "Channel rate ID",

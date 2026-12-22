@@ -4,6 +4,7 @@ import { perNightTypeAvailability, formatLocalDay } from "@/lib/availability";
 import { assignUnits } from "@/lib/channels/units";
 import { resolveRatesForLink } from "@/lib/channels/rates";
 import { getProvider } from "@/lib/channels/providers/registry";
+import type { ProviderCapabilities } from "@/lib/channels/provider";
 
 // The outbound half of the sync engine: what we would publish to the channel manager for a
 // linked property, and why.
@@ -78,6 +79,8 @@ export type ChannelAvailabilityPlan = {
   syncEnabled: boolean;
   /** Every price in the plan is in this currency. */
   currency: string;
+  /** What this channel manager does with a night that has no price, for the preview. */
+  unpricedNights: ProviderCapabilities["unpricedNights"];
   from: string;
   to: string;
   roomTypes: ChannelRoomTypePlan[];
@@ -130,7 +133,7 @@ export async function computeChannelAvailability(opts: {
     select: { id: true, name: true, code: true, isActive: true, isPseudo: true, baseOccupancy: true, maxOccupancy: true },
   });
 
-  const { pricingModel, inventoryModel } = getProvider(link.connection.provider).capabilities;
+  const { pricingModel, inventoryModel, unpricedNights } = getProvider(link.connection.provider).capabilities;
   const mapByRoomTypeId = new Map(link.roomTypeMaps.map((m) => [m.roomTypeId, m]));
 
   // One query for every stop-sale in the window, rather than per room type per night.
@@ -251,6 +254,7 @@ export async function computeChannelAvailability(opts: {
     externalPropertyId: link.externalPropertyId,
     syncEnabled: link.syncEnabled,
     currency: link.property.defaultCurrency,
+    unpricedNights,
     from: formatLocalDay(from.getTime()),
     to: formatLocalDay(to.getTime()),
     roomTypes: included,

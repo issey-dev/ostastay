@@ -264,8 +264,10 @@ Where it differs from the sketch above, this is what the code does.
 Read from https://docs.zimmerstack.com/llms-full.txt on 2026-12-22. Tests:
 `tests/channels/zimmerstack.test.ts` (their API is a stand-in) and the contract suite.
 
-- **Three writes per push:** room counts, then stay rules, then prices, each with its own batch. The
-  push has landed when all have. `ChannelPushBatch.providerRef` holds the batch ids and early refusals.
+- **Writes per push, in this order:** room counts, closings, prices, openings, each with its own
+  batch. Closings go alone because ZimmerStack accepts a request that only closes even while it has
+  paused the hotel's other updates. Openings follow the prices, and are skipped for a plan whose
+  price was refused on the spot. The push has landed when all have. `ChannelPushBatch.providerRef` holds the batch ids and early refusals.
 - **One bad value fails a whole request there,** so a refused request is halved by room type or rate
   plan until the bad one stands alone and is reported; the rest goes out.
 - **Bookings with several rooms:** each room is its own `ChannelInboundBooking` ("id", "id#2", ...) and
@@ -280,8 +282,10 @@ Read from https://docs.zimmerstack.com/llms-full.txt on 2026-12-22. Tests:
   `channel-bookings:read` and `direct-bookings:read`, or the poll fails and says so.
 - **Phase 5 needs:** a picker from `fetchCatalog()`; go-live (`GET /readiness`, `POST /go-live`, and
   prices sent ahead with `X-ZS-Before-Go-Live`, which `push()` does not send).
-- **Unpriced nights:** we leave them out, as with Beds24, but ZimmerStack then sells them at the rate
-  plan's standing price. Owner to decide whether such nights should be closed instead.
+- **Unpriced nights are closed, per rate plan** (owner, 2026-12-22; `capabilities.unpricedNights`),
+  because ZimmerStack would sell them at the rate plan's standing price. Beds24 is unchanged. A
+  price that ZimmerStack accepts and refuses only later does not close its night; it is reported on
+  the push.
 
 ### Engine changes
 

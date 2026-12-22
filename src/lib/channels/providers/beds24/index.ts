@@ -44,6 +44,7 @@ export const beds24Provider: ChannelProvider = {
     bookingAck: false,
     inventoryModel: "ROOM_TYPE",
     pricingModel: "PER_ROOM",
+    unpricedNights: "LEFT_AS_IS",
     sendsCardData: true,
   },
   rateIdLabel: `Price slot (1–${MAX_PRICE_SLOTS})`,

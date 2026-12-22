@@ -48,8 +48,9 @@ export function buildPayload(plan: ChannelAvailabilityPlan): ZimmerStackPayload 
     }
     for (const rateId of rt.rateIds) {
       const ratePlanId = wireId(rateId);
-      // Open nights say so too: that is what lifts an earlier stop sale.
-      for (const { value, ...r } of ranges(rt.nights, (n) => n.closed)) {
+      // A night without a price is closed: ZimmerStack would sell it at the plan's standing price,
+      // which nobody set in the PMS. Open nights say so too: that is what reopens them.
+      for (const { value, ...r } of ranges(rt.nights, (n) => n.closed || n.prices[rateId] == null)) {
         payload.restrictions.push({ ratePlanId, ...r, stopSell: value });
       }
       for (const { value, ...r } of ranges(rt.nights, (n) => n.prices[rateId]?.toFixed(2) ?? null)) {
@@ -83,10 +84,11 @@ const VALUE_REFUSED = new Set([
 ]);
 
 type Sent = { batches: string[]; refused: string[] };
+type Collected = Sent & { refusedIds: Set<unknown> };
 
 /** One bad value fails its whole request, so a refused request is halved, by room type or rate
  *  plan, until the bad one stands alone: a wrong price must not keep a sold room on sale. */
-async function send(ctx: ProviderContext, path: string, updates: Range[], idOf: (u: never) => unknown, sent: Sent): Promise<void> {
+async function send(ctx: ProviderContext, path: string, updates: Range[], idOf: (u: never) => unknown, sent: Collected): Promise<void> {
   try {
     const data = await call({ apiKey: ctx.auth, propertyId: ctx.externalPropertyId, sink: ctx.sink }, "PUT", path, `ari.push${path.replace("/", ".")}`, { updates });
     if (typeof data.batchId === "string") sent.batches.push(data.batchId);
@@ -96,6 +98,7 @@ async function send(ctx: ProviderContext, path: string, updates: Range[], idOf: 
     const ids = [...new Set(updates.map((u) => idOf(u as never)))];
     if (ids.length === 1) {
       sent.refused.push(e.message);
+      sent.refusedIds.add(ids[0]);
       return;
     }
     const half = new Set(ids.slice(0, Math.ceil(ids.length / 2)));
@@ -108,13 +111,21 @@ const summary = (refused: string[]) => [...new Set(refused)].slice(0, 5).join(";
 
 export async function push(payload: unknown, ctx: ProviderContext): Promise<PushOutcome> {
   const p = payload as ZimmerStackPayload;
-  const sent: Sent = { batches: [], refused: [] };
+  const sent: Collected = { batches: [], refused: [], refusedIds: new Set() };
+  const planOf = (u: RateUpdate | RestrictionUpdate) => u.ratePlanId;
   // Room counts first: they are what prevents a double booking.
   for (const c of chunks(p.availability)) await send(ctx, "/availability", c, (u: AvailabilityUpdate) => u.roomTypeId, sent);
-  for (const c of chunks(p.restrictions)) await send(ctx, "/restrictions", c, (u: RestrictionUpdate) => u.ratePlanId, sent);
-  for (const c of chunks(p.rates)) await send(ctx, "/rates", c, (u: RateUpdate) => u.ratePlanId, sent);
+  // Closings go on their own: ZimmerStack takes a request that only closes even while it has
+  // paused the hotel's other updates.
+  for (const c of chunks(p.restrictions.filter((u) => u.stopSell))) await send(ctx, "/restrictions", c, planOf, sent);
+  // Openings go after the prices, and not at all for a plan whose price was refused, so a night
+  // is not opened before it has its price.
+  const refusedPrices: Collected = { ...sent, refusedIds: new Set() };
+  for (const c of chunks(p.rates)) await send(ctx, "/rates", c, planOf, refusedPrices);
+  const openings = p.restrictions.filter((u) => !u.stopSell && !refusedPrices.refusedIds.has(u.ratePlanId));
+  for (const c of chunks(openings)) await send(ctx, "/restrictions", c, planOf, sent);
 
-  if (sent.batches.length > 0) return { state: "PENDING", ref: JSON.stringify({ ...sent, refused: [...new Set(sent.refused)].slice(0, 5) }) };
+  if (sent.batches.length > 0) return { state: "PENDING", ref: JSON.stringify({ batches: sent.batches, refused: [...new Set(sent.refused)].slice(0, 5) }) };
   if (sent.refused.length > 0) throw new ZimmerStackError(`ZimmerStack refused everything: ${summary(sent.refused)}`, 422, "NOTHING_ACCEPTED");
   return { state: "CONFIRMED" };
 }

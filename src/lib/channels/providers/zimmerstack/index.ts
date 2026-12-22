@@ -38,6 +38,7 @@ export const zimmerStackProvider: ChannelProvider = {
     bookingAck: false,
     inventoryModel: "ROOM_TYPE",
     pricingModel: "PER_ROOM",
+    unpricedNights: "CLOSED",
     sendsCardData: false,
   },
 

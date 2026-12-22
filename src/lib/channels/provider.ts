@@ -38,6 +38,9 @@ export type ProviderCapabilities = {
   /** UNIT: every room is its own listing. */
   inventoryModel: "ROOM_TYPE" | "UNIT";
   pricingModel: "PER_ROOM" | "PER_OCCUPANCY";
+  /** A night without a price is never sent as 0. CLOSED: it is closed at the vendor, which would
+   *  otherwise sell it at a price of its own. LEFT_AS_IS: nothing is sent for it. */
+  unpricedNights: "CLOSED" | "LEFT_AS_IS";
   /** Bookings can include card details. Never stored either way (core/card-data.ts). */
   sendsCardData: boolean;
 };

@@ -1335,6 +1335,9 @@ bookings alike.
   cannot be connected to ZimmerStack and ZimmerStack is not offered anywhere.
 - Turning the add-on off does not delete a live connection: its pushes and polls stop and the
   Osta console shows it as blocked by licence, so nothing disappears silently.
+- **A night without a price is closed on ZimmerStack**, for each rate plan that lacks one, and opens
+  again once it has a price (2026-12-22). ZimmerStack would otherwise sell it at the rate plan's
+  standing price, which nobody set in the PMS. Beds24 is unchanged: nothing is sent for the night.
 - **Beds24 is kept alongside ZimmerStack**, also after the ZimmerStack pilot (2026-12-22). It stays
   available to every enterprise without an add-on.
 

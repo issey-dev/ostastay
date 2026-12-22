@@ -108,22 +108,29 @@ async function webhook(h: Hotel, b: unknown, over: Record<string, unknown> = {})
 const stored = (h: Hotel) => prisma.channelInboundBooking.findMany({ where: { connectionId: h.connection.id }, orderBy: { externalBookingId: "asc" } });
 
 describe("sending to ZimmerStack", () => {
-  it("sends room counts first, then stay rules and prices, naming the hotel and leaving out unknown prices", async () => {
+  it("sends room counts, closings, prices and openings in that order, and closes nights without a price", async () => {
     const h = await hotel();
     await prisma.availabilityRestriction.create({ data: { propertyId: h.property.id, roomTypeId: h.types[0].id, date: day(2) } });
     expect(await push(h)).toMatchObject({ status: "SENT" });
 
-    expect(calls.map((c) => c.path)).toEqual(["/availability", "/restrictions", "/rates"]);
+    expect(calls.map((c) => c.path)).toEqual(["/availability", "/restrictions", "/rates", "/restrictions"]);
     for (const c of calls) expect(c.headers).toMatchObject({ Authorization: "Bearer zsk_test_key", "X-ZS-Property": h.zsId });
-    expect(new Set(calls.map((c) => c.headers["x-idempotency-key"])).size).toBe(3);
+    expect(new Set(calls.map((c) => c.headers["x-idempotency-key"])).size).toBe(4);
     expect(calls[0].updates).toEqual([
       { roomTypeId: 412, dateFrom: iso(1), dateTo: iso(1), available: 2 },
       { roomTypeId: 412, dateFrom: iso(2), dateTo: iso(2), available: 0 },
       { roomTypeId: 412, dateFrom: iso(3), dateTo: iso(3), available: 2 },
       { roomTypeId: 413, dateFrom: iso(1), dateTo: iso(3), available: 2 },
     ]);
-    // Closed for the stop sale, and open again on either side of it.
-    expect(calls[1].updates.filter((u) => u.ratePlanId === 901).map((u) => u.stopSell)).toEqual([false, true, false]);
+    // Day 2 has a stop sale on the first room type; day 3 has no price on either.
+    expect(calls[1].updates).toEqual([
+      { ratePlanId: 901, dateFrom: iso(2), dateTo: iso(3), stopSell: true },
+      { ratePlanId: 902, dateFrom: iso(3), dateTo: iso(3), stopSell: true },
+    ]);
+    expect(calls[3].updates).toEqual([
+      { ratePlanId: 901, dateFrom: iso(1), dateTo: iso(1), stopSell: false },
+      { ratePlanId: 902, dateFrom: iso(1), dateTo: iso(2), stopSell: false },
+    ]);
     expect(calls[2].updates).toEqual([
       { ratePlanId: 901, dateFrom: iso(1), dateTo: iso(2), rate: "100.00", currency: "USD" },
       { ratePlanId: 902, dateFrom: iso(1), dateTo: iso(2), rate: "200.00", currency: "USD" },
@@ -131,7 +138,23 @@ describe("sending to ZimmerStack", () => {
     expect(await prisma.channelConnection.findUniqueOrThrow({ where: { id: h.connection.id } })).toMatchObject({ rateLimitTotal: 120, rateLimitRemaining: 117 });
   });
 
-  it("counts as landed only when all three have, and reports what was refused later", async () => {
+  it("opens a night once it has a price, but not when the price is refused", async () => {
+    const h = await hotel();
+    for (const t of h.types) await prisma.priceCalendar.create({ data: { ratePlanId: h.plan.id, roomTypeId: t.id, date: day(3), price: 150 } });
+    answer = (c) => (c.path === "/rates" && c.updates.some((u) => u.ratePlanId === 902) ? { status: 422, code: "RATE_OUT_OF_BAND", message: "rate plan 902: below the band" } : undefined);
+    expect(await push(h)).toMatchObject({ status: "SENT" });
+    expect(puts("/restrictions").flatMap((c) => c.updates)).toEqual([{ ratePlanId: 901, dateFrom: iso(1), dateTo: iso(3), stopSell: false }]);
+    expect(applied.at(-1)!.path).toBe("/restrictions");
+
+    // A push that fails on the prices has closed what must close, and opened nothing.
+    calls = [];
+    await prisma.priceCalendar.deleteMany({ where: { ratePlanId: h.plan.id, date: day(3) } });
+    answer = (c) => (c.path === "/rates" ? { status: 429, code: "RATE_LIMITED", retryAfter: "900" } : undefined);
+    expect(await push(h)).toMatchObject({ status: "FAILED" });
+    expect(puts("/restrictions").flatMap((c) => c.updates.map((u) => [u.ratePlanId, u.dateFrom, u.stopSell]))).toEqual([[901, iso(3), true], [902, iso(3), true]]);
+  });
+
+  it("counts as landed only when every write has, and reports what was refused later", async () => {
     const h = await hotel();
     const state = async () => (await prisma.channelPushBatch.findFirstOrThrow({ where: { connectionId: h.connection.id } }));
     await push(h);
@@ -207,7 +230,7 @@ describe("sending to ZimmerStack", () => {
     const nights = Array.from({ length: 365 }, (_, i) => ({ date: iso(i), available: i % 2, closed: false, prices: {} }));
     const type = (id: number) => ({ roomTypeId: `${id}`, roomTypeName: "T", roomTypeCode: "T", externalRoomId: `${id}`, rateIds: [], nights });
     const { payload } = getProvider("ZIMMERSTACK").buildAvailabilityPayload({
-      linkId: "l", propertyId: "p", propertyName: "P", externalPropertyId: "1", syncEnabled: true, currency: "USD", from: iso(0), to: iso(365), excluded: [],
+      linkId: "l", propertyId: "p", propertyName: "P", externalPropertyId: "1", syncEnabled: true, currency: "USD", unpricedNights: "CLOSED", from: iso(0), to: iso(365), excluded: [],
       roomTypes: Array.from({ length: 20 }, (_, i) => type(500 + i)),
     });
     await getProvider("ZIMMERSTACK").push(payload, { connectionId: "c", externalPropertyId: "1", auth: "k" });

@@ -117,6 +117,7 @@ describe("Channel push", () => {
       externalPropertyId: "x",
       syncEnabled: true,
       currency: "USD",
+      unpricedNights: "LEFT_AS_IS" as const,
       from: "2026-03-01",
       to: "2026-03-04",
       excluded: [{ roomTypeId: "gone", roomTypeName: "Gone", reason: "Not mapped" }],

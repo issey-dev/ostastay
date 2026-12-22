@@ -91,7 +91,7 @@ export function describeProviderContract(f: ContractFixtures) {
       ];
       const type = (externalRoomId: string, name: string) => ({ roomTypeId: name, roomTypeName: name, roomTypeCode: name, externalRoomId, rateIds: [f.rateId], nights });
       const plan: ChannelAvailabilityPlan = {
-        linkId: "l", propertyId: "p", propertyName: "P", externalPropertyId: "1", syncEnabled: true, currency: "USD", from: "2027-03-01", to: "2027-03-05",
+        linkId: "l", propertyId: "p", propertyName: "P", externalPropertyId: "1", syncEnabled: true, currency: "USD", unpricedNights: caps.unpricedNights, from: "2027-03-01", to: "2027-03-05",
         roomTypes: f.roomIds.map((id, i) => type(id, `T${i}`)),
         excluded: [{ roomTypeId: "held-back-type", roomTypeName: "Held back", reason: "Held back from sharing" }],
       };
@@ -106,7 +106,7 @@ export function describeProviderContract(f: ContractFixtures) {
       );
       for (const n of wire) {
         const want = nights.find((x) => x.date === n.date)!;
-        expect(n).toMatchObject({ available: want.available, closed: want.closed });
+        expect(n).toMatchObject({ available: want.available, closed: want.closed || (caps.unpricedNights === "CLOSED" && Object.keys(want.prices).length === 0) });
         expect([...new Set(n.prices)]).toEqual(Object.values(want.prices));
       }
       // Our own ids and held-back rooms stay here.

@@ -52,6 +52,7 @@ type Plan = {
   propertyName: string
   externalPropertyId: string
   syncEnabled: boolean
+  unpricedNights: "CLOSED" | "LEFT_AS_IS"
   from: string
   to: string
   roomTypes: RoomTypePlan[]
@@ -253,8 +254,8 @@ export function AvailabilityPreview({
                             ))}
                           </tr>
                           {/* One row per rate actually being sent for this room type. An
-                              unpriced night shows "—" because nothing is sent for it — the
-                              channel keeps whatever price it already has. */}
+                              unpriced night shows "—" because no price is sent for it; what the
+                              channel does then depends on the provider (plan.unpricedNights). */}
                           {rateIdsFor(rt).map((rateId) => (
                             <tr key={`${rt.roomTypeId}-${rateId}`} className="border-b border-border last:border-0">
                               <td className="sticky left-0 z-[var(--z-sticky)] bg-card py-1 pl-6 pr-2">
@@ -280,8 +281,9 @@ export function AvailabilityPreview({
               <p className="text-xs text-muted-foreground">
                 <span className="font-semibold text-destructive">×</span> = stop-sale, closed at the channel
                 (distinct from 0, which means sold out but still listed). Indented rows are prices per channel
-                rate; <span className="font-mono">—</span> means no price is sent for that night, so the channel
-                keeps whatever it already has.
+                rate; <span className="font-mono">—</span> means {plan.unpricedNights === "CLOSED"
+                  ? "the night has no price, so that rate is closed at the channel until you set one."
+                  : "no price is sent for that night, so the channel keeps whatever it already has."}
               </p>
 
               {plan.excluded.length > 0 && (
