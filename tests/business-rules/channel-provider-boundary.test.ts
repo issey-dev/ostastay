@@ -18,7 +18,7 @@ const files = (readdirSync(SRC, { recursive: true }) as string[])
 
 describe("channel provider boundary", () => {
   it("only the provider registries import a vendor's folder", () => {
-    expect(vendors).toContain("beds24");
+    expect(vendors).toContain("zimmerstack");
     const allowed = new Set(["lib/channels/providers/registry.ts", "lib/channels/providers/info.ts"]);
     const importsVendor = new RegExp(`(?:from|import\\()\\s*["'][^"']*(?:providers/|\\./)(?:${vendors.join("|")})(?:/[^"']*)?["']`);
     const offenders = files
@@ -43,6 +43,11 @@ describe("channel provider boundary", () => {
 });
 
 describe("a channel manager that is no longer supported", () => {
+  it("Beds24 keeps its name and cannot be connected", () => {
+    expect(getProviderInfo("BEDS24")).toMatchObject({ displayName: "Beds24", retired: true });
+    expect(isConnectableProvider("BEDS24")).toBe(false);
+  });
+
   const gone = getProvider("OLDCM");
 
   it("still displays, and cannot be connected", () => {

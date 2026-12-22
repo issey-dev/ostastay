@@ -165,7 +165,8 @@ describe("Spa booking: business rules", () => {
     });
     propertyId = property.id;
 
-    await asUser(ostaAdminId, () =>
+    // Checked: if this fails, every test below fails with a 403 that does not say why.
+    const addon = await asUser(ostaAdminId, () =>
       enterpriseAddonsRoute.PATCH(
         new Request("http://localhost/api/licenses/enterprise-addons", {
           method: "PATCH",
@@ -174,6 +175,7 @@ describe("Spa booking: business rules", () => {
         })
       )
     );
+    expect(addon.status, await addon.clone().text()).toBe(200);
 
     const chargeCode = await customChargeCode({ propertyId }, { code: "SPA", description: "Spa Charge" });
     chargeCodeId = chargeCode.id;

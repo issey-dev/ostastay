@@ -51,11 +51,9 @@ export type HubNavItem = {
   modules: readonly Module[]
   // One-line description, shown on the property landing page's cards.
   description?: string
-  // Indented under the previous top-level item (the channel manager's sub-pages).
-  child?: boolean
   // Only when the enterprise holds this add-on.
   addon?: HubAddon
-  // A property item with its own sidebar entry (the Channel Manager and its pages). Every
+  // A property item with its own sidebar entry (the Channel Manager). Every
   // other property section is one of "Controls"' sections: a card on the Controls landing
   // page and a sub-item of the collapsible "Controls" entry in the sidebar (owner,
   // 2026-09-23; sidebar sub-items DESKTOP_PLAN §2.1).
@@ -183,12 +181,9 @@ export const PROPERTY_NAV: HubNavItem[] = [
     path: "channel-manager",
     icon: ArrowLeftRight,
     modules: ["INTEGRATIONS"],
-    description: "Connection status, mapping, inbound bookings and the exchange log.",
+    description: "Whether this property is connected to its booking channels.",
     ownEntry: true,
   },
-  { key: "channel-mapping", title: "Mapping", path: "channel-manager/mapping", icon: Building2, modules: ["INTEGRATIONS"], child: true, ownEntry: true },
-  { key: "channel-bookings", title: "Inbound Bookings", path: "channel-manager/bookings", icon: ShieldAlert, modules: ["INTEGRATIONS"], child: true, ownEntry: true },
-  { key: "channel-logs", title: "Exchange Log", path: "channel-manager/logs", icon: FileText, modules: ["INTEGRATIONS"], child: true, ownEntry: true },
   {
     key: "online-booking",
     title: "Online Booking",
@@ -237,9 +232,9 @@ export function visibleKeys(
 }
 
 // The sections listed under "Controls" — on its landing page and as its sidebar sub-items.
-// Not the landing page itself, not sub-pages, not the Channel Manager (its own entry).
+// Not the landing page itself, not the Channel Manager (its own entry).
 export function isControlsSection(item: HubNavItem): boolean {
-  return item.path !== "" && !item.child && !item.ownEntry
+  return item.path !== "" && !item.ownEntry
 }
 
 export function navItem(items: HubNavItem[], key: string): HubNavItem {

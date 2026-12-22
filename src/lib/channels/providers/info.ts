@@ -1,5 +1,4 @@
 import type { ServiceAddon } from "@/lib/modules";
-import { beds24Info } from "@/lib/channels/providers/beds24/info";
 import { zimmerStackInfo } from "@/lib/channels/providers/zimmerstack/info";
 
 // What the screens need to know about each channel manager: its name and its own wording.
@@ -41,15 +40,12 @@ export type ProviderInfo = {
 };
 
 /** Channel managers a property can be connected to. */
-export const ACTIVE_PROVIDER_INFO: readonly ProviderInfo[] = [beds24Info, zimmerStackInfo];
-
-/** Those a customer may connect to an account of their own, from their Hub. */
-export const SELF_SERVICE_PROVIDER_INFO = ACTIVE_PROVIDER_INFO.filter((p) => !p.platformAccountOnly);
+export const ACTIVE_PROVIDER_INFO: readonly ProviderInfo[] = [zimmerStackInfo];
 
 /** Removed channel managers: keep `{ id, displayName }` here when a provider folder is
  *  deleted, so its history still shows its name (CHANNEL_PROVIDERS_PLAN.md, "Removing a
  *  vendor"). */
-export const RETIRED_PROVIDERS: readonly { id: string; displayName: string }[] = [];
+export const RETIRED_PROVIDERS: readonly { id: string; displayName: string }[] = [{ id: "BEDS24", displayName: "Beds24" }];
 
 function retiredInfo(id: string, displayName: string): ProviderInfo {
   return {

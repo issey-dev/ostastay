@@ -1,10 +1,11 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import "../channels/token-vendor/register";
 
 /**
  * Connect a property to the channel manager the way the Osta console leaves it — one
  * connection per property, created together with that property's link — without the
- * Beds24 invite-code exchange (tests that exercise the exchange call createConnection).
+ * TokenCM invite-code exchange (tests that exercise the exchange call createConnection).
  * The connection carries a dummy stored credential so token-dependent code has one.
  */
 export async function connectProperty(
@@ -23,7 +24,7 @@ export async function connectProperty(
     data: {
       enterpriseId: property.enterpriseId,
       propertyId,
-      provider: "BEDS24",
+      provider: "TOKENCM",
       name: opts.name ?? `Conn ${suffix}`,
       refreshToken: "x",
       ...opts.connection,
@@ -55,5 +56,5 @@ export async function makeChannelProperty(enterpriseId: string, name = "Channel 
  *  enterprise and that property's id in the channel manager. */
 export async function channelTarget(enterpriseId: string) {
   const property = await makeChannelProperty(enterpriseId);
-  return { provider: "BEDS24", propertyId: property.id, externalPropertyId: `ext-${property.code}` };
+  return { provider: "TOKENCM", propertyId: property.id, externalPropertyId: `ext-${property.code}` };
 }

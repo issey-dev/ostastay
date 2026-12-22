@@ -67,7 +67,6 @@ export default function NotificationsGuide() {
           ["Night Audit did not finish or fell behind", "People who have access to Night Audit"],
           ["A new online booking arrived from a booking channel", "People who can create reservations"],
           ["An online booking could not be added and needs a person", "People who can create reservations"],
-          ["A channel connection stopped working", "People who manage integrations"],
           ["A guest booked an excursion or spa treatment on the website", "People who can create bookings for that service"],
           ["A maintenance task was assigned to you", "The person it was assigned to"],
           ["Rooms were assigned to you to clean", "The room attendant they were assigned to (one notice, however many rooms)"],

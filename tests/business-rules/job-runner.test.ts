@@ -20,7 +20,7 @@ const { createSessionRecord } = await import("@/lib/session-store");
 const jobsRoute = await import("@/app/api/jobs/run/route");
 const bcrypt = await import("bcryptjs");
 
-function stubBeds24(response: unknown, ok = true, status = 200) {
+function stubTokenCm(response: unknown, ok = true, status = 200) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => ({ ok, status, json: async () => response }) as unknown as Response)
@@ -240,7 +240,7 @@ describe("Background job runner", () => {
   // ---------------------------------------------------------------------------
 
   it("keep-alive refreshes only connections actually due, leaving fresh ones alone", async () => {
-    stubBeds24({ refreshToken: "r", token: "a", expiresIn: 86400 });
+    stubTokenCm({ refreshToken: "r", token: "a", expiresIn: 86400 });
     const fresh = await createConnection({ ...(await channelTarget(enterpriseId)), name: `Fresh ${Date.now()}`, setup: { inviteCode: "x" } });
     const stale = await createConnection({ ...(await channelTarget(enterpriseId)), name: `Stale ${Date.now()}`, setup: { inviteCode: "y" } });
 
@@ -250,7 +250,7 @@ describe("Background job runner", () => {
       data: { lastTokenRefreshAt: new Date(Date.now() - 25 * DAY_MS) },
     });
 
-    stubBeds24({ token: "new-access", expiresIn: 86400 });
+    stubTokenCm({ token: "new-access", expiresIn: 86400 });
     const result = await channelKeepAliveJob.run(enterpriseId);
 
     expect(result.itemsProcessed).toBe(1);
@@ -265,14 +265,14 @@ describe("Background job runner", () => {
   });
 
   it("keep-alive keeps going when one connection's credentials are dead", async () => {
-    stubBeds24({ refreshToken: "r", token: "a", expiresIn: 86400 });
+    stubTokenCm({ refreshToken: "r", token: "a", expiresIn: 86400 });
     const dead = await createConnection({ ...(await channelTarget(enterpriseId)), name: `Dead ${Date.now()}`, setup: { inviteCode: "z" } });
     await prisma.channelConnection.update({
       where: { id: dead.id },
       data: { lastTokenRefreshAt: new Date(Date.now() - 28 * DAY_MS) },
     });
 
-    stubBeds24({ error: "Refresh token expired" }, false, 401);
+    stubTokenCm({ error: "Refresh token expired" }, false, 401);
     const result = await channelKeepAliveJob.run(enterpriseId);
 
     // Reports the failure without throwing — the other connections still got their turn.

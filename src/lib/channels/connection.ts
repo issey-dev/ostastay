@@ -10,7 +10,8 @@ import {
 } from "@/lib/channels/core/credentials";
 import type { ProviderContext } from "@/lib/channels/provider";
 import { checkAccountProperty, claimAccountProperty } from "@/lib/channels/accounts";
-import { assertProviderLicensed, isProviderLicensed, licensedChannelAddons } from "@/lib/channels/licence";
+import { ChannelApiError, ChannelAuthError } from "@/lib/channels/core/errors";
+import { assertProviderLicensed, licensedChannelAddons } from "@/lib/channels/licence";
 import { getProviderInfo } from "@/lib/channels/providers/info";
 import { getProvider, isConnectableProvider } from "@/lib/channels/providers/registry";
 import { assertChannelCapacity } from "@/lib/license";
@@ -86,7 +87,7 @@ export function makeLogSink(params: {
   };
 }
 
-// Service layer between the Hub's API routes and the vendor clients. Owns the two things
+// Service layer between the Osta console's API routes and the vendor clients. Owns the two things
 // the routes must never do themselves: encryption-at-rest of the credentials, and keeping
 // ChannelConnection.status honest. See .agents/docs/HUB_CHANNEL_MANAGER_PLAN.md.
 //
@@ -103,19 +104,6 @@ export const CONNECTION_STATUS = {
 
 export type ConnectionStatus = (typeof CONNECTION_STATUS)[keyof typeof CONNECTION_STATUS];
 
-// Who runs a connection (ChannelConnection.managedBy). OSTA: Uppsolut connected it from the
-// Osta console on the master Beds24 account. ENTERPRISE: the customer connected their own
-// account from their Hub. The Osta console sees an ENTERPRISE connection only as running /
-// not running and may not act on it (owner, 2026-11-07; DECISIONS.md).
-export const MANAGED_BY = { OSTA: "OSTA", ENTERPRISE: "ENTERPRISE" } as const;
-
-/** For the Osta console's per-connection routes: refuse a connection the enterprise runs. */
-export function assertOstaManaged(connection: { managedBy: string }) {
-  if (connection.managedBy !== MANAGED_BY.OSTA) {
-    throw new ForbiddenError("This connection is the enterprise's own: it is managed from their Hub, not the Osta console");
-  }
-}
-
 // The only shape ever sent to the browser. Deliberately has no token fields at all,
 // rather than masked ones — a field that cannot be serialised cannot be leaked by a
 // future careless spread.
@@ -127,8 +115,7 @@ export type PublicConnection = {
   name: string;
   status: string;
   hasCredentials: boolean;
-  /** Runs on Uppsolut's own account: it has no credentials, webhook URL or hotel id of its own to
-   *  change, and only the Osta console may disconnect it. */
+  /** Runs on Uppsolut's own account at the channel manager, so it has no credentials of its own. */
   platformAccount: boolean;
   lastTokenRefreshAt: string | null;
   lastHealthCheckAt: string | null;
@@ -180,85 +167,57 @@ export function toPublicConnection(c: ChannelConnection): PublicConnection {
   };
 }
 
-/** The property's own connection, or null when Uppsolut has not connected it yet. */
-export async function getPropertyConnection(propertyId: string): Promise<(PublicConnection & { blockedByLicence: boolean }) | null> {
-  const row = await prisma.channelConnection.findUnique({ where: { propertyId } });
-  return row ? { ...toPublicConnection(row), blockedByLicence: !(await isProviderLicensed(row.enterpriseId, row.provider)) } : null;
-}
-
-/** For the customer's own Hub: refuse to change what belongs to Uppsolut's account. Pointing such a
- *  connection at another hotel id would open another customer's hotel. */
-export function assertOwnAccount(connection: { accountId: string | null }) {
-  if (connection.accountId) throw new ForbiddenError("This connection runs on Uppsolut's account. Contact Uppsolut to change it");
-}
-
 // The Osta console's cross-tenant shape: a PublicConnection plus which enterprise owns
 // it. Same no-token-fields guarantee — going through toPublicConnection is the point.
 export type PlatformConnection = PublicConnection & {
-  managedBy: typeof MANAGED_BY.OSTA;
   enterprise: { id: string; name: string; slug: string };
   property: { id: string; name: string; code: string };
   blockedByLicence: boolean;
+  /** Its channel manager was removed from Uppsolut Stay: it can only be disconnected. */
+  retired: boolean;
+  /** The property's link: its mapping and sharing switch hang off it. */
+  linkId: string | null;
+  syncEnabled: boolean;
   /** The channel-manager property id linked when the connection was created. */
   externalPropertyId: string | null;
-};
-
-/** An enterprise-run connection as the Osta console sees it: whether it runs, nothing more —
- *  no error text, health times, credits, webhook or logs ever leave the server for it. */
-export type RestrictedPlatformConnection = {
-  id: string;
-  managedBy: typeof MANAGED_BY.ENTERPRISE;
-  provider: string;
-  name: string;
-  running: boolean;
-  enterprise: { id: string; name: string; slug: string };
-  property: { id: string; name: string; code: string };
+  /** Bookings a person has to act on: not turned into a reservation, or overbooked and not acknowledged. */
+  bookingsToResolve: number;
 };
 
 /**
- * Every connection on the platform, across all enterprises — DELIBERATELY unscoped.
+ * Every connection on the platform, across all enterprises, or just one of them.
  *
- * Exists for the master-account topology (.agents/docs/DECISIONS.md, 2026-08-02): the
- * app owner runs one Beds24 account whose per-property connections all drain a single
- * shared API credit pool, so the platform side needs to see and manage them in one
- * place. Only the Osta console may call this — every route in front of it must have
- * already verified ctx.isInternal, exactly like the cross-tenant property list in
- * /api/osta/properties. Tenant-facing code uses getPropertyConnection() and never this.
+ * DELIBERATELY unscoped: Uppsolut runs one account per channel manager and manages every
+ * hotel on it. Only for the Osta console, behind requireChannelAdmin() (osta-access.ts) or the
+ * Osta layout. What a hotel may know about its own connection is in status.ts.
  */
-export async function listAllConnections(): Promise<(PlatformConnection | RestrictedPlatformConnection)[]> {
+export async function listAllConnections(id?: string): Promise<PlatformConnection[]> {
   const rows = await prisma.channelConnection.findMany({
+    where: id ? { id } : {},
     include: {
       enterprise: { select: { id: true, name: true, slug: true } },
       property: { select: { id: true, name: true, code: true } },
-      propertyLinks: { select: { externalPropertyId: true } },
+      propertyLinks: { select: { id: true, externalPropertyId: true, syncEnabled: true } },
+      _count: { select: { inboundBookings: { where: { OR: [{ status: "FAILED" }, { isOverbooking: true, acknowledgedAt: null }] } } } },
     },
     orderBy: [{ enterprise: { name: "asc" } }, { property: { name: "asc" } }],
   });
   const licensed = await licensedChannelAddons();
-  const blocked = (r: { enterpriseId: string; provider: string }) => {
-    const { addonModule } = getProviderInfo(r.provider);
-    return !!addonModule && !licensed.has(`${r.enterpriseId}|${addonModule}`);
-  };
-  return rows.map((r): PlatformConnection | RestrictedPlatformConnection =>
-    r.managedBy === MANAGED_BY.OSTA
-      ? {
-          ...toPublicConnection(r),
-          managedBy: MANAGED_BY.OSTA,
-          blockedByLicence: blocked(r),
-          enterprise: r.enterprise,
-          property: r.property,
-          externalPropertyId: r.propertyLinks[0]?.externalPropertyId ?? null,
-        }
-      : {
-          id: r.id,
-          managedBy: MANAGED_BY.ENTERPRISE,
-          provider: r.provider,
-          name: r.name,
-          running: r.status === CONNECTION_STATUS.CONNECTED,
-          enterprise: r.enterprise,
-          property: r.property,
-        }
-  );
+  return rows.map((r) => {
+    const { addonModule, retired } = getProviderInfo(r.provider);
+    const link = r.propertyLinks[0];
+    return {
+      ...toPublicConnection(r),
+      blockedByLicence: !!addonModule && !licensed.has(`${r.enterpriseId}|${addonModule}`),
+      retired,
+      enterprise: r.enterprise,
+      property: r.property,
+      linkId: link?.id ?? null,
+      syncEnabled: link?.syncEnabled ?? false,
+      externalPropertyId: link?.externalPropertyId ?? null,
+      bookingsToResolve: r._count.inboundBookings,
+    };
+  });
 }
 
 /**
@@ -266,7 +225,7 @@ export async function listAllConnections(): Promise<(PlatformConnection | Restri
  * one-time invite code).
  *
  * The exchange happens BEFORE the row is written, deliberately: a saved-but-unusable
- * connection is worse than no connection, because the Hub would then report a credential
+ * connection is worse than no connection, because the console would then report a credential
  * it cannot actually authenticate with. If the vendor rejects the code, nothing is persisted
  * and the operator sees the real reason.
  *
@@ -276,7 +235,7 @@ export async function listAllConnections(): Promise<(PlatformConnection | Restri
 export async function createConnection(params: {
   /** The one property this connection serves — its enterprise is taken from it. */
   propertyId: string;
-  /** That property's id in the channel manager (e.g. Beds24 propertyId), linked in the same step. */
+  /** That property's id in the channel manager , linked in the same step. */
   externalPropertyId: string;
   name: string;
   /** The vendor's setup fields, e.g. `{ inviteCode }`. Ignored for a vendor that runs on
@@ -285,16 +244,11 @@ export async function createConnection(params: {
   /** Which channel manager this connection talks to. Always chosen by the caller: there is
    *  no default, so adding or removing a vendor can never change what an omission means. */
   provider: string;
-  /** OSTA from the Osta console (master account); ENTERPRISE (default) from the Hub. */
-  managedBy?: (typeof MANAGED_BY)[keyof typeof MANAGED_BY];
 }): Promise<PublicConnection> {
-  const { propertyId, externalPropertyId, name, setup, provider: providerId, managedBy = MANAGED_BY.ENTERPRISE } = params;
+  const { propertyId, externalPropertyId, name, setup, provider: providerId } = params;
   if (!isConnectableProvider(providerId)) throw new ForbiddenError("Choose a supported channel manager");
   const provider = getProvider(providerId);
   const { platformAccountOnly } = getProviderInfo(providerId);
-  if (platformAccountOnly && managedBy !== MANAGED_BY.OSTA) {
-    throw new ForbiddenError(`${provider.displayName} is connected by Uppsolut. Contact Uppsolut to connect this property`);
-  }
 
   // Everything that could refuse the connection is checked BEFORE the invite code is
   // exchanged — invite codes are single-use, so refusing afterwards would strand it.
@@ -341,7 +295,7 @@ export async function createConnection(params: {
   const now = new Date();
 
   // The connection and its property link land together: a connection is always its
-  // property's, and the property's Hub mapping starts from this link.
+  // property's, and its mapping starts from this link.
   const created = await prisma.$transaction(async (tx) => {
     if ("accountId" in auth) await claimAccountProperty(tx, { accountId: auth.accountId, externalPropertyId });
     return tx.channelConnection.create({ data: {
@@ -349,7 +303,6 @@ export async function createConnection(params: {
       propertyId,
       propertyLinks: { create: { propertyId, externalPropertyId, syncEnabled: false } },
       provider: provider.id,
-      managedBy,
       name,
       ...auth,
       lastTokenRefreshAt: now,
@@ -401,9 +354,9 @@ type LoadedConnection = Awaited<ReturnType<typeof loadForCall>>;
  * Store the outcome of using a connection's credentials, but only if they are still the ones
  * that were used.
  *
- * Credentials are saved whole, so without this check a renewal that overlaps a re-authorize
- * would put the OLD ones back over the new ones, and the invite code behind the new ones is
- * already spent. Skipping is safe: whoever replaced them recorded its own outcome.
+ * Credentials are saved whole, so without this check a renewal that overlaps their replacement
+ * would put the OLD ones back over the new ones. Skipping is safe: whoever replaced them
+ * recorded its own outcome.
  */
 async function recordOutcome(
   conn: LoadedConnection,
@@ -439,7 +392,7 @@ async function recordOutcome(
 export async function getProviderContext(connectionId: string): Promise<ProviderContext> {
   const conn = await loadForCall(connectionId);
   const credentials = readCredentials(conn);
-  if (!credentials) throw new Error("Connection has no stored credentials");
+  if (!credentials) throw new ChannelAuthError("Connection has no stored credentials");
 
   const provider = getProvider(conn.provider);
   const sink = makeLogSink({ enterpriseId: conn.enterpriseId, propertyId: conn.propertyId, connectionName: conn.name, connectionId: conn.id });
@@ -488,44 +441,38 @@ export async function testConnection(connectionId: string): Promise<PublicConnec
   );
 }
 
-/** Replace the credentials on an existing connection, e.g. with a fresh invite code. */
-export async function reauthorizeConnection(connectionId: string, setup: Record<string, string>): Promise<PublicConnection> {
-  const existing = await prisma.channelConnection.findUnique({ where: { id: connectionId } });
-  if (!existing) throw new Error("Connection not found");
-  if (existing.accountId) throw new ForbiddenError("This connection runs on a platform account and has no credentials of its own");
+/** How long a connection may go without a working exchange before it counts as failing. */
+const UNREACHABLE_AFTER_MS = 60 * 60 * 1000;
 
-  const provider = getProvider(existing.provider);
-  const credentials = await provider.connect(
-    setup,
-    makeLogSink({
-      enterpriseId: existing.enterpriseId,
-      propertyId: existing.propertyId,
-      connectionName: existing.name,
-      connectionId: existing.id,
-    })
-  );
-  const now = new Date();
-  const updated = await prisma.channelConnection.update({
+/**
+ * Record what a scheduled exchange says about the connection's health. A channel manager whose
+ * key never needs renewing is otherwise never found broken: nothing else would notice a revoked
+ * key or an outage. Refused credentials count at once; anything else only once nothing has
+ * worked for an hour, so one slow answer does not raise an alarm.
+ *
+ * Returns whether the connection now counts as failing.
+ */
+export async function recordExchange(connectionId: string, error: unknown = null): Promise<boolean> {
+  const conn = await prisma.channelConnection.findUniqueOrThrow({
     where: { id: connectionId },
-    data: {
-      ...credentialColumns(credentials),
-      lastTokenRefreshAt: now,
-      status: CONNECTION_STATUS.CONNECTED,
-      lastHealthCheckAt: now,
-      lastError: null,
-    },
+    select: { status: true, provider: true, lastHealthCheckAt: true },
   });
-  return toPublicConnection(updated);
-}
-
-/** Correct the hotel's id at the channel manager. The caller has checked who may do this. */
-export async function setExternalPropertyId(connection: Pick<ChannelConnection, "propertyId" | "provider" | "accountId">, externalPropertyId: string): Promise<void> {
-  const { propertyId, provider, accountId } = connection;
-  if (accountId) await checkAccountProperty({ provider, externalPropertyId, propertyId });
-  await prisma.$transaction(async (tx) => {
-    if (accountId) await claimAccountProperty(tx, { accountId, externalPropertyId, exceptPropertyId: propertyId });
-    await tx.channelPropertyLink.update({ where: { propertyId }, data: { externalPropertyId } });
+  const now = new Date();
+  if (!error) {
+    await prisma.channelConnection.update({
+      where: { id: connectionId },
+      data: { status: CONNECTION_STATUS.CONNECTED, lastError: null, lastHealthCheckAt: now },
+    });
+    return false;
+  }
+  const refused = error instanceof ChannelAuthError || (error instanceof ChannelApiError && error.httpStatus === 401);
+  const since = conn.lastHealthCheckAt?.getTime() ?? 0;
+  if (!refused && conn.status === CONNECTION_STATUS.CONNECTED && now.getTime() - since < UNREACHABLE_AFTER_MS) return false;
+  await prisma.channelConnection.update({
+    where: { id: connectionId },
+    data: { status: CONNECTION_STATUS.ERROR, lastError: getProvider(conn.provider).toConnectionError(error) },
   });
+  return true;
 }
 
 /**

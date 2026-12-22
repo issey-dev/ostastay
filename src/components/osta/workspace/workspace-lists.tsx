@@ -230,12 +230,9 @@ export type WorkspaceConnection = {
   id: string
   name: string
   propertyName: string
-  /** False: the enterprise's own account — only running / not running is sent. */
-  ostaManaged: boolean
   status: string
   lastHealthCheckAt: string | null
   lastError: string | null
-  webhook: boolean
   rateLimitRemaining: number | null
   rateLimitTotal: number | null
 }
@@ -262,13 +259,11 @@ export function ChannelTable({ rows }: { rows: WorkspaceConnection[] }) {
       key: "name",
       header: "Connection",
       sortValue: (c) => c.name,
+      primary: true,
       cell: (c) => (
         <span className="flex flex-col">
           <span className="font-medium">{c.name}</span>
-          <span className="text-xs text-muted-foreground">
-            {c.propertyName}
-            {!c.ostaManaged && " · enterprise's own account"}
-          </span>
+          <span className="text-xs text-muted-foreground">{c.propertyName}</span>
         </span>
       ),
     },
@@ -279,17 +274,12 @@ export function ChannelTable({ rows }: { rows: WorkspaceConnection[] }) {
       cell: (c) => (
         <span className="flex flex-col gap-0.5">
           <span>
-            {c.ostaManaged ? (
-              <StatusBadge label={c.status === "CONNECTED" ? "Connected" : c.status === "ERROR" ? "Failing" : "Not connected"} tone={c.status === "CONNECTED" ? "success" : c.status === "ERROR" ? "danger" : "neutral"} dot />
-            ) : (
-              <StatusBadge label={c.status === "CONNECTED" ? "Running" : "Not running"} tone={c.status === "CONNECTED" ? "success" : "neutral"} dot />
-            )}
+            <StatusBadge label={c.status === "CONNECTED" ? "Connected" : c.status === "ERROR" ? "Failing" : "Not connected"} tone={c.status === "CONNECTED" ? "success" : c.status === "ERROR" ? "danger" : "neutral"} dot />
           </span>
           {c.status === "ERROR" && c.lastError && <span className="max-w-72 truncate text-xs text-destructive" title={c.lastError}>{c.lastError}</span>}
         </span>
       ),
     },
-    { key: "webhook", header: "Webhook", sortValue: (c) => (c.webhook ? 1 : 0), cell: (c) => (!c.ostaManaged ? <span className="text-muted-foreground">—</span> : c.webhook ? "Set" : <span className="text-muted-foreground">Not set</span>) },
     {
       key: "credits",
       header: "API credits",
@@ -297,17 +287,16 @@ export function ChannelTable({ rows }: { rows: WorkspaceConnection[] }) {
       sortValue: (c) => c.rateLimitRemaining ?? -1,
       cell: (c) => (c.rateLimitTotal ? `${c.rateLimitRemaining ?? "?"} / ${c.rateLimitTotal}` : <span className="text-muted-foreground">—</span>),
     },
-    { key: "checked", header: "Last checked", sortValue: (c) => c.lastHealthCheckAt ?? "", cell: (c) => (c.ostaManaged ? fmtDateTime(c.lastHealthCheckAt) : <span className="text-muted-foreground">—</span>) },
+    { key: "checked", header: "Last checked", sortValue: (c) => c.lastHealthCheckAt ?? "", cell: (c) => fmtDateTime(c.lastHealthCheckAt) },
     {
       key: "actions",
       header: <span className="sr-only">Actions</span>,
       align: "right",
-      cell: (c) =>
-        c.ostaManaged ? (
-          <Button size="sm" variant="outline" disabled={busy === c.id} onClick={() => test(c)}>
-            {busy === c.id ? "Testing…" : "Test now"}
-          </Button>
-        ) : null,
+      cell: (c) => (
+        <Button size="sm" variant="outline" disabled={busy === c.id} onClick={(e) => { e.stopPropagation(); void test(c) }}>
+          {busy === c.id ? "Testing…" : "Test now"}
+        </Button>
+      ),
     },
   ]
   return (
@@ -315,6 +304,7 @@ export function ChannelTable({ rows }: { rows: WorkspaceConnection[] }) {
       rows={rows}
       columns={columns}
       rowKey={(c) => c.id}
+      rowHref={(c) => `/osta/channel-manager/${c.id}`}
       empty={{
         icon: ArrowLeftRight,
         title: "No channel-manager connection",
@@ -327,27 +317,21 @@ export function ChannelTable({ rows }: { rows: WorkspaceConnection[] }) {
             <MobileCard
               key={c.id}
               title={c.name}
-              subtitle={`${c.propertyName}${c.ostaManaged ? "" : " · enterprise's own account"}`}
+              subtitle={c.propertyName}
+              onClick={() => router.push(`/osta/channel-manager/${c.id}`)}
               badge={
-                c.ostaManaged ? (
-                  <StatusBadge label={c.status === "CONNECTED" ? "Connected" : c.status === "ERROR" ? "Failing" : "Not connected"} tone={c.status === "CONNECTED" ? "success" : c.status === "ERROR" ? "danger" : "neutral"} dot />
-                ) : (
-                  <StatusBadge label={c.status === "CONNECTED" ? "Running" : "Not running"} tone={c.status === "CONNECTED" ? "success" : "neutral"} dot />
-                )
+                <StatusBadge label={c.status === "CONNECTED" ? "Connected" : c.status === "ERROR" ? "Failing" : "Not connected"} tone={c.status === "CONNECTED" ? "success" : c.status === "ERROR" ? "danger" : "neutral"} dot />
               }
               tone={c.status === "ERROR" ? "danger" : undefined}
               meta={[
                 ...(c.status === "ERROR" && c.lastError ? [{ label: "Error", value: <span className="text-destructive">{c.lastError}</span>, wide: true }] : []),
-                { label: "Webhook", value: !c.ostaManaged ? "—" : c.webhook ? "Set" : "Not set" },
                 { label: "API credits", value: c.rateLimitTotal ? `${c.rateLimitRemaining ?? "?"} / ${c.rateLimitTotal}` : "—" },
-                { label: "Last checked", value: c.ostaManaged ? fmtDateTime(c.lastHealthCheckAt) : "—", wide: true },
+                { label: "Last checked", value: fmtDateTime(c.lastHealthCheckAt), wide: true },
               ]}
               actions={
-                c.ostaManaged ? (
-                  <Button variant="outline" className="w-full" disabled={busy === c.id} onClick={() => test(c)}>
-                    {busy === c.id ? "Testing…" : "Test now"}
-                  </Button>
-                ) : undefined
+                <Button variant="outline" className="w-full" disabled={busy === c.id} onClick={() => test(c)}>
+                  {busy === c.id ? "Testing…" : "Test now"}
+                </Button>
               }
             />
           ))}
@@ -436,9 +420,9 @@ function TabPending() {
 }
 
 /** The workspace's tab bar: plain links, so each tab is its own URL and server render. */
-export function WorkspaceTabs({ base, current, tabs }: { base: string; current: string; tabs: { key: string; label: string; count?: number; alert?: boolean }[] }) {
+export function WorkspaceTabs({ label = "Enterprise sections", base, current, tabs }: { label?: string; base: string; current: string; tabs: { key: string; label: string; count?: number; alert?: boolean }[] }) {
   return (
-    <nav aria-label="Enterprise sections" className="-mb-px flex gap-6 overflow-x-auto">
+    <nav aria-label={label} className="-mb-px flex gap-6 overflow-x-auto overflow-y-hidden">
       {tabs.map((t) => {
         const active = t.key === current
         return (

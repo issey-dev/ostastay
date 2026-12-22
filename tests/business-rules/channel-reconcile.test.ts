@@ -21,7 +21,7 @@ const { setBookingDefaults } = await import("@/lib/channels/defaults");
 const { ingestBooking } = await import("@/lib/channels/inbound/ingest");
 const { convertInboundBooking } = await import("@/lib/channels/inbound/convert");
 const { clearResolvedPending } = await import("@/lib/channels/inbound/reconcile");
-const { parseBeds24Booking, isCancelledStatus } = await import("@/lib/channels/providers/beds24/parse");
+const { parseTokenCmBooking, isCancelledStatus } = await import("../channels/token-vendor/parse");
 const { computeChannelAvailability } = await import("@/lib/channels/sync");
 const { formatLocalDay } = await import("@/lib/availability");
 const { connectProperty, makeChannelProperty } = await import("../helpers/channel");
@@ -79,7 +79,7 @@ describe("Channel cancellations and changes after conversion", () => {
       enterpriseId,
       connectionId,
       source: "WEBHOOK",
-      parse: parseBeds24Booking,
+      parse: parseTokenCmBooking,
       isCancelled: isCancelledStatus,
       raw: {
         id,

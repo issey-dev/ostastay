@@ -1392,7 +1392,7 @@ model BookingMarker {
 model Reservation {
   id             String   @id @default(uuid())
   confirmationNo String   @unique
-  // The originating channel's own booking id (e.g. Beds24's booking id), set when this
+  // The originating channel's own booking id (the OTA's reference), set when this
   // reservation was converted from a ChannelInboundBooking — first-class and searchable,
   // so the desk can paste an OTA/channel reference into reservation search and land on
   // the stay. NOT unique: uniqueness belongs to ChannelInboundBooking's
@@ -3710,15 +3710,12 @@ model SpaGuestTherapistPreference {
   @@index([therapistId])
 }
 
-// A connection to an external channel manager (Beds24 today) — the exchange interface
-// between ONE PROPERTY and the booking channels. See .agents/docs/HUB_CHANNEL_MANAGER_PLAN.md
-// and .agents/docs/HUB_SETUP_PLAN.md (Phase 4).
+// A connection to an external channel manager — the exchange interface
+// between ONE PROPERTY and the booking channels. See .agents/docs/CHANNEL_PROVIDERS_PLAN.md.
 //
-// One connection per property (owner, 2026-09-23 — supersedes the per-enterprise invite
-// code). Uppsolut creates it from the Osta console for a chosen property, linking that
-// property's Beds24 property id in the same step (its ChannelPropertyLink); the property's
-// own Hub area then does mapping, availability/rate checks, inbound bookings and logs, but
-// never connects, disconnects or re-authorizes. enterpriseId is kept denormalised for the
+// One connection per property (owner, 2026-09-23). Uppsolut makes and runs every one of them
+// from the Osta console, mapping included; the hotel only sees whether it is connected
+// (DECISIONS.md, 2026-12-22). enterpriseId is kept denormalised for the
 // cross-tenant Osta views and the per-enterprise jobs.
 model ChannelConnection {
   id           String     @id @default(uuid())
@@ -3733,12 +3730,9 @@ model ChannelConnection {
   provider     String
   // Operator-facing label, so several accounts stay tellable apart.
   name         String
-  // Who runs this connection: "OSTA" (Uppsolut connected it from the Osta console, on the
-  // master Beds24 account) or "ENTERPRISE" (the customer connected their own Beds24 account
-  // from their Hub). The Osta console sees an ENTERPRISE connection only as running / not
-  // running — no errors, health detail, credits, webhook or logs — and cannot act on it
-  // (owner, 2026-11-07; DECISIONS.md). Defaults to the private side.
-  managedBy    String     @default("ENTERPRISE")
+  // Unused since Uppsolut runs every connection: always "OSTA". Kept for one release so a
+  // rollback keeps working, then to be dropped (TODO.md).
+  managedBy    String     @default("OSTA")
 
   // Set when the connection runs on a platform-wide vendor account instead of credentials of
   // its own. Restrict: an account in use cannot be deleted from under its properties.
@@ -3760,13 +3754,13 @@ model ChannelConnection {
   // rollback keeps working, and read only while `credentials` is empty. To be dropped once
   // every connection has `credentials` (CHANNEL_PROVIDERS_PLAN.md, Phase 2).
   //
-  // Beds24 refresh tokens do not expire, BUT die if unused for 30 days — so a connection
-  // that is simply idle will silently break. lastTokenRefreshAt is what makes that
+  // Some vendors' refresh tokens die if unused, so a connection that is simply idle will
+  // silently break. lastTokenRefreshAt is what makes that
   // visible before it happens; a keep-alive refresh must run well inside the window.
   refreshToken       String?
   lastTokenRefreshAt DateTime?
 
-  // Cached short-lived access token (Beds24: ~24h), so a burst of API calls re-mints once
+  // Cached short-lived access token, so a burst of API calls re-mints once
   // rather than per request. Also encrypted — it is a bearer credential in its own right.
   accessToken          String?
   accessTokenExpiresAt DateTime?
@@ -3775,8 +3769,8 @@ model ChannelConnection {
   // real API outcomes (see src/lib/channels/providers), not from the fact that a
   // credential was saved.
   // Secret that authenticates this connection's inbound webhook URL. Deliberately a
-  // per-connection URL secret rather than a payload signature: Beds24's signing scheme is
-  // not documented publicly, and a URL secret works regardless of whether it has one.
+  // per-connection URL secret rather than a payload signature, for vendors that
+  // do not sign their webhooks (webhookSecret is for those that do).
   //
   // The raw token is never stored, only its SHA-256 hash — the URL is a WRITE-CAPABLE
   // bearer credential (holding it is authority to post bookings into this enterprise), so
@@ -3790,18 +3784,15 @@ model ChannelConnection {
   // Operator-readable reason for the last failure; cleared on success.
   lastError         String?
 
-  // Beds24's rate-limit state, as last observed from response headers (X-FiveMinCreditLimit,
-  // -Remaining, -ResetsIn — confirmed present on every response by the official OpenAPI
-  // spec). Captured passively on every real call rather than polled separately, so the
+  // The vendor's rate-limit state, as last observed from response headers. Captured passively on every real call rather than polled separately, so the
   // number shown is always whatever the most recent call actually saw.
   rateLimitTotal          Int?
   rateLimitRemaining      Int?
   rateLimitResetsAt       DateTime?
   rateLimitObservedAt     DateTime?
-  // Operator-configured safety margin: push/poll SKIP rather than call Beds24 once
+  // Operator-configured safety margin: push/poll SKIP rather than call the vendor once
   // rateLimitRemaining is at or below this and the reset window hasn't passed yet. Null
-  // means no self-throttling — only Beds24's own limit applies, and a call is only ever
-  // skipped once Beds24 itself would already be rejecting it.
+  // means no self-throttling — only the vendor's own limit applies.
   rateLimitPauseThreshold Int?
 
   // How many hours back each scheduled booking poll looks. Null = the built-in default
@@ -3845,7 +3836,7 @@ model ChannelPropertyLink {
   propertyId String   @unique
   property   Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
 
-  // The channel manager's own id for this property (Beds24 propertyId).
+  // The channel manager's own id for this property.
   externalPropertyId String
 
   // The master switch for this property's exchange. Deliberately defaults to FALSE: a newly
@@ -3886,7 +3877,7 @@ model ChannelRoomTypeMap {
 // ostastay RatePlan ↔ channel-manager price/rate. Optional: a property can push availability
 // with a single default rate before rate mapping is set up, so this does not gate readiness.
 //
-// roomTypeId is null for a vendor with one external rate per plan (Beds24's price slots). A
+// roomTypeId is null for a vendor with one external rate per plan (numbered price slots). A
 // vendor whose rate plans each belong to one room type has a row per (plan, room type).
 model ChannelRatePlanMap {
   id     String              @id @default(uuid())
@@ -4044,9 +4035,8 @@ model JobRun {
 // Reimplementing that here would miss something; converting these rows should go through a
 // properly extracted service, which is the next slice.
 //
-// The RAW payload is always stored, even when parsing fails. The Beds24 booking shape is
-// not verified against a live account, so the raw body is the only thing guaranteed to be
-// correct — with it, a mis-parse is replayable rather than lost.
+// The RAW payload is always stored, even when parsing fails. The raw body is the only thing
+// guaranteed to be correct — with it, a mis-parse is replayable rather than lost.
 model ChannelInboundBooking {
   id           String            @id @default(uuid())
   enterpriseId String

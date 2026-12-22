@@ -17,7 +17,8 @@ import {
 } from "@/components/osta/workspace/workspace-lists"
 import { prisma } from "@/lib/db"
 import { computeLicenseState } from "@/lib/license"
-import { CONNECTION_STATUS, MANAGED_BY } from "@/lib/channels/connection"
+import { CONNECTION_STATUS } from "@/lib/channels/connection"
+import { ostaConnectionError, ostaConnectionStatus } from "@/lib/channels/status"
 import { cn } from "@/lib/utils"
 import { PROPERTY_STATUS_LABEL } from "@/lib/osta/labels"
 import { getPropertyFacts } from "@/lib/osta/property-facts"
@@ -80,7 +81,7 @@ export default async function OstaEnterpriseWorkspacePage({
       createdAt: true,
       license: true,
       properties: { select: { id: true, name: true, code: true, status: true }, orderBy: { name: "asc" } },
-      channelConnections: { select: { status: true, managedBy: true } },
+      channelConnections: { select: { status: true, provider: true } },
       licenseInvoices: { where: { status: "ISSUED" }, select: { amount: true, discountAmount: true, currency: true, dueAt: true } },
       supportGrantsReceived: { where: { status: "APPROVED", expiresAt: { gt: now } }, select: { expiresAt: true }, take: 1 },
       _count: { select: { users: true, supportGrantsReceived: true } },
@@ -93,8 +94,7 @@ export default async function OstaEnterpriseWorkspacePage({
   const counted = enterprise.properties.filter((p) => p.status !== "REJECTED").length
   const live = enterprise.properties.filter((p) => p.status === "ACTIVE").length
   const pending = enterprise.properties.filter((p) => p.status === "PENDING").length
-  // "Failing" is only said of a connection Uppsolut runs; an enterprise's own is running or not.
-  const failing = enterprise.channelConnections.filter((c) => c.status === CONNECTION_STATUS.ERROR && c.managedBy === MANAGED_BY.OSTA).length
+  const failing = enterprise.channelConnections.filter((c) => ostaConnectionStatus(c) === CONNECTION_STATUS.ERROR).length
   const unpaid = enterprise.licenseInvoices.reduce((s, i) => s + i.amount - i.discountAmount, 0)
   const overdue = enterprise.licenseInvoices.some((i) => i.dueAt && i.dueAt < now)
   const supportLive = enterprise.supportGrantsReceived[0]?.expiresAt ?? null
@@ -203,7 +203,7 @@ async function Overview(props: {
   pending: number
   maxProperties: number
   userCount: number
-  channels: { status: string }[]
+  channels: { status: string; provider: string }[]
   unpaid: number
   overdue: boolean
   supportLive: Date | null
@@ -226,7 +226,7 @@ async function Overview(props: {
     { label: "Licence set (price or expiry)", done: !!(license?.monthlyPrice || license?.expiresAt), href: `${base}?tab=billing` },
     { label: "Initial user created", done: userCount > 0 },
     { label: "A property approved and live", done: live > 0, href: `${base}?tab=properties` },
-    { label: "Channel manager connected", done: channels.some((c) => c.status === CONNECTION_STATUS.CONNECTED), href: "/osta/channel-manager" },
+    { label: "Channel manager connected", done: channels.some((c) => ostaConnectionStatus(c) === CONNECTION_STATUS.CONNECTED), href: "/osta/channel-manager" },
   ]
   const doneCount = steps.filter((s) => s.done).length
 
@@ -365,7 +365,7 @@ async function Overview(props: {
 async function PropertiesTab({ enterpriseId }: { enterpriseId: string }) {
   const rows = await prisma.property.findMany({
     where: { enterpriseId },
-    select: { id: true, name: true, code: true, status: true, createdAt: true, reviewedAt: true, rejectionReason: true, timeZone: true, businessDate: true, channelConnection: { select: { status: true, managedBy: true } } },
+    select: { id: true, name: true, code: true, status: true, createdAt: true, reviewedAt: true, rejectionReason: true, timeZone: true, businessDate: true, channelConnection: { select: { status: true, provider: true } } },
     orderBy: { name: "asc" },
   })
   const now = new Date()
@@ -382,12 +382,7 @@ async function PropertiesTab({ enterpriseId }: { enterpriseId: string }) {
         createdAt: p.createdAt.toISOString(),
         reviewedAt: iso(p.reviewedAt),
         rejectionReason: p.rejectionReason,
-        // An enterprise-run connection reports running / not running only.
-        channel: !p.channelConnection
-          ? null
-          : p.channelConnection.managedBy === MANAGED_BY.OSTA || p.channelConnection.status === CONNECTION_STATUS.CONNECTED
-            ? p.channelConnection.status
-            : CONNECTION_STATUS.NOT_CONNECTED,
+        channel: p.channelConnection && ostaConnectionStatus(p.channelConnection),
       }))}
     />
   )
@@ -402,10 +397,9 @@ async function ChannelTab({ enterpriseId }: { enterpriseId: string }) {
       status: true,
       lastHealthCheckAt: true,
       lastError: true,
-      webhookTokenHash: true,
       rateLimitRemaining: true,
       rateLimitTotal: true,
-      managedBy: true,
+      provider: true,
       property: { select: { name: true } },
     },
     orderBy: { name: "asc" },
@@ -413,41 +407,17 @@ async function ChannelTab({ enterpriseId }: { enterpriseId: string }) {
   return (
     <div className="space-y-3">
       <ChannelTable
-        rows={rows.map((c) =>
-          // The enterprise's own Beds24 account: running or not, nothing more leaves the
-          // server (owner, 2026-11-07; DECISIONS.md).
-          c.managedBy === MANAGED_BY.OSTA
-            ? {
-                id: c.id,
-                name: c.name,
-                propertyName: c.property.name,
-                ostaManaged: true,
-                status: c.status,
-                lastHealthCheckAt: iso(c.lastHealthCheckAt),
-                lastError: c.lastError,
-                webhook: !!c.webhookTokenHash,
-                rateLimitRemaining: c.rateLimitRemaining,
-                rateLimitTotal: c.rateLimitTotal,
-              }
-            : {
-                id: c.id,
-                name: c.name,
-                propertyName: c.property.name,
-                ostaManaged: false,
-                status: c.status === CONNECTION_STATUS.CONNECTED ? CONNECTION_STATUS.CONNECTED : CONNECTION_STATUS.NOT_CONNECTED,
-                lastHealthCheckAt: null,
-                lastError: null,
-                webhook: false,
-                rateLimitRemaining: null,
-                rateLimitTotal: null,
-              }
-        )}
+        rows={rows.map((c) => ({
+          id: c.id,
+          name: c.name,
+          propertyName: c.property.name,
+          status: ostaConnectionStatus(c),
+          lastHealthCheckAt: iso(c.lastHealthCheckAt),
+          lastError: ostaConnectionError(c),
+          rateLimitRemaining: c.rateLimitRemaining,
+          rateLimitTotal: c.rateLimitTotal,
+        }))}
       />
-      {rows.length > 0 && (
-        <p className="text-sm text-muted-foreground">
-          Connections Uppsolut runs are managed from <Link href="/osta/channel-manager" className="text-primary hover:underline">Channel Manager</Link>. A connection on the enterprise&rsquo;s own channel-manager account shows only whether it is running; it is theirs to manage from their Hub.
-        </p>
-      )}
     </div>
   )
 }

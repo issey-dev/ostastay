@@ -7,16 +7,12 @@ import { handleBookingWebhook } from "@/lib/channels/inbound/webhook";
 
 // Inbound booking webhook — the channel manager calling US.
 //
-// Not a session route: the caller is Beds24, not a user, so requireSession() has nothing to
-// check. It is authenticated by a per-connection secret embedded in the URL, which the
-// operator copies into Beds24's webhook settings.
+// For vendors that do not sign their webhooks; those that do use ../p/[providerId]/route.ts. No
+// supported channel manager uses it now: it is kept for the next one, and to tell Beds24, which
+// may still be calling hotels' old URLs, that it is gone (410).
 //
-// A URL secret rather than a payload signature DELIBERATELY: Beds24's signing scheme is not
-// publicly documented, so building signature verification would mean guessing at a security
-// mechanism — the one place a guess is least acceptable. A high-entropy URL secret is
-// verifiable today and works regardless of what signing Beds24 does or does not offer. If a
-// documented signature scheme turns out to exist, it should be added ON TOP of this. Vendors
-// that do sign use ../p/[providerId]/route.ts.
+// The caller is the channel manager, not a user, so there is no session: a high-entropy secret in
+// the URL is what authenticates it.
 //
 // The secret is stored ONLY as a SHA-256 hash (see src/lib/channels/webhook-token.ts), so
 // this route hashes what arrives and looks the connection up by that. A database dump

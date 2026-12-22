@@ -60,12 +60,6 @@ export const NOTIFICATION_TYPES = {
     severity: SEVERITY.ACTION,
     group: "Bookings",
   },
-  CHANNEL_CONNECTION_FAILED: {
-    label: "Channel connection failed",
-    description: "A channel-manager connection stopped working. Sent to people who manage integrations.",
-    severity: SEVERITY.URGENT,
-    group: "Property",
-  },
   // Agent portal (Agent Portal plan §7 Notifications, Phase 6).
   AGENT_SLOT_REQUESTED: {
     label: "Slot request from an agent",
@@ -139,7 +133,7 @@ export const NOTIFICATION_TYPES = {
   },
   OSTA_CHANNEL_FAILING: {
     label: "A channel connection we run is failing",
-    description: "A channel-manager connection managed by Uppsolut stopped working. Raised at most once a day for each connection.",
+    description: "A channel-manager connection stopped working. Raised at most once a day for each connection.",
     severity: SEVERITY.URGENT,
     group: "Platform",
     platform: true,

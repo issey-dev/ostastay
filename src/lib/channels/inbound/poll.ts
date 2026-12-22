@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db";
 import { hasCredentials, HAS_CREDENTIALS_WHERE } from "@/lib/channels/core/credentials";
-import { getProviderContext, isRateLimitPaused } from "@/lib/channels/connection";
+import { CONNECTION_STATUS, getProviderContext, isRateLimitPaused, recordExchange } from "@/lib/channels/connection";
 import { BLOCKED_BY_LICENCE, isProviderLicensed } from "@/lib/channels/licence";
 import { receiveBookings } from "@/lib/channels/inbound/receive";
 import { getProvider } from "@/lib/channels/providers/registry";
@@ -31,6 +31,7 @@ export const MAX_RESYNC_LOOKBACK_HOURS = 8760;
 export type PollResult = {
   connectionId: string;
   connectionName: string;
+  provider: string;
   status: "POLLED" | "SKIPPED" | "FAILED";
   reason?: string;
   received: number;
@@ -39,6 +40,8 @@ export type PollResult = {
   overbookings: number;
   /** Bookings whose arrival changed what is left to sell (see IngestResult.inventoryChanged). */
   inventoryChanged: number;
+  /** It worked until now: the caller tells Osta. */
+  newlyFailing?: { error: string };
 };
 
 /**
@@ -49,9 +52,8 @@ export type PollResult = {
  * built-in default. An explicit value is bounded by the resync ceiling, not the stored
  * one, because a deliberate catch-up is exactly when a huge window is legitimate.
  *
- * ⚠️ Beds24's query parameter and response shape are NOT verified against a live account
- * (see providers/beds24/parse.ts). Its extractBookings() accepts several plausible envelopes
- * for that reason, and the raw response is logged so the real shape is recoverable.
+ * It also keeps the connection's status honest (recordExchange): this is the one exchange every
+ * connection makes on a schedule.
  */
 export async function pollConnection(
   connectionId: string,
@@ -67,6 +69,7 @@ export async function pollConnection(
       credentials: true,
       refreshToken: true,
       provider: true,
+      status: true,
       rateLimitPauseThreshold: true,
       rateLimitRemaining: true,
       rateLimitResetsAt: true,
@@ -85,7 +88,7 @@ export async function pollConnection(
     return connection.pollLookbackHours ?? POLL_LOOKBACK_HOURS;
   })();
 
-  const base = { connectionId, connectionName: connection.name, received: 0, created: 0, updated: 0, overbookings: 0, inventoryChanged: 0 };
+  const base = { connectionId, connectionName: connection.name, provider: connection.provider, received: 0, created: 0, updated: 0, overbookings: 0, inventoryChanged: 0 };
 
   const provider = getProvider(connection.provider);
   if (provider.retired) {
@@ -110,6 +113,7 @@ export async function pollConnection(
   try {
     const context = await getProviderContext(connection.id);
     const payload = await provider.fetchRecentBookings(since, context);
+    await recordExchange(connection.id);
     const results = await receiveBookings({ connection, provider, payload, source: "POLL", context });
 
     return {
@@ -123,7 +127,10 @@ export async function pollConnection(
     };
   } catch (e) {
     // Never rethrows — one unreachable connection must not stop the sweep.
-    return { ...base, status: "FAILED", reason: provider.toConnectionError(e) };
+    const reason = provider.toConnectionError(e);
+    const failing = await recordExchange(connection.id, e);
+    const newlyFailing = failing && connection.status === CONNECTION_STATUS.CONNECTED ? { error: reason } : undefined;
+    return { ...base, status: "FAILED", reason, newlyFailing };
   }
 }
 

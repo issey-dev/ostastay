@@ -1,0 +1,305 @@
+"use client"
+
+import { useCallback, useEffect, useState } from "react"
+import { ArrowLeftRight, RefreshCw, ShieldAlert } from "@/components/icons"
+import { Button } from "@/components/ui/button"
+import { MobileCard, MobileCardList } from "@/components/ui/mobile-card"
+import { Badge } from "@/components/ui/badge"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { EmptyState } from "@/components/ui/empty-state"
+import { Skeleton } from "@/components/ui/skeleton"
+import { ErrorState } from "@/components/ui/error-state"
+import { toast } from "@/lib/toast"
+
+// Bookings received from the channel manager.
+//
+// The overbooking count is the reason this screen matters. Per D-7 rule 4 an inbound
+// booking that exceeds availability is still accepted — the channel already promised it to
+// the guest — so this is where it is caught, ideally days before
+// arrival. The hotel sees it on its Hub overview until it is acknowledged here.
+//
+// No guest names: Osta never sees guests (DECISIONS.md, 2026-11-07).
+
+type InboundBooking = {
+  id: string
+  externalBookingId: string
+  channelName: string | null
+  source: string
+  externalRoomId: string | null
+  arrival: string | null
+  departure: string | null
+  channelStatus: string | null
+  /** RECEIVED (not converted yet) | CONVERTED | IGNORED | FAILED — see convert.ts. */
+  status: string
+  reservation: { confirmationNo: string } | null
+  problem: string | null
+  isOverbooking: boolean
+  overbookingNote: string | null
+  acknowledgedAt: string | null
+  receivedAt: string
+  roomTypeName: string | null
+}
+
+const ALL = "__all__"
+const FILTER_LABELS: Record<string, string> = {
+  [ALL]: "All bookings",
+  overbookings: "Overbookings only",
+  problems: "Problems only",
+}
+
+// What happened to the booking on our side: received bookings are converted into
+// reservations automatically (src/lib/channels/inbound/convert.ts, run by the scheduled
+// channel-booking-convert job). `problem` is what a waiting or failed booking is stuck on.
+function conversionStatus(b: InboundBooking): { label: string; tone: "ok" | "wait" | "bad" | "muted" } {
+  switch (b.status) {
+    case "CONVERTED":
+      return { label: b.reservation ? `Reservation ${b.reservation.confirmationNo}` : "Reservation created (since removed)", tone: "ok" }
+    case "IGNORED":
+      return { label: "Not converted: cancelled at the channel", tone: "muted" }
+    case "FAILED":
+      return { label: `Conversion failed: ${b.problem ?? "unknown error"}`, tone: "bad" }
+    default:
+      return { label: `Waiting: ${b.problem ?? "next conversion run"}`, tone: "wait" }
+  }
+}
+
+function ConversionStatus({ b }: { b: InboundBooking }) {
+  const c = conversionStatus(b)
+  const cls =
+    c.tone === "ok"
+      ? "text-success"
+      : c.tone === "bad"
+        ? "text-destructive"
+        : c.tone === "wait"
+          ? "text-warning"
+          : "text-muted-foreground"
+  return <span className={`text-xs font-medium ${cls}`}>{c.label}</span>
+}
+
+function fmtDate(iso: string | null) {
+  if (!iso) return "—"
+  // A stay date is a calendar day kept at midnight UTC, not a moment.
+  return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })
+}
+
+export function InboundBookingsManager({ connectionId, canManage }: { connectionId: string; canManage: boolean }) {
+  const [bookings, setBookings] = useState<InboundBooking[]>([])
+  const [overbookings, setOverbookings] = useState(0)
+  const [problems, setProblems] = useState(0)
+  const [filter, setFilter] = useState(ALL)
+  const [loading, setLoading] = useState(true)
+  const [failed, setFailed] = useState(false)
+  const [busyId, setBusyId] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    setFailed(false)
+    try {
+      const q = new URLSearchParams({ connectionId })
+      if (filter !== ALL) q.set("filter", filter)
+      const res = await fetch(`/api/osta/channels/bookings?${q}`)
+      if (!res.ok) throw new Error("failed")
+      const data = await res.json()
+      setBookings(data.bookings ?? [])
+      setOverbookings(data.unacknowledgedOverbookings ?? 0)
+      setProblems(data.withProblems ?? 0)
+    } catch {
+      setFailed(true)
+    } finally {
+      setLoading(false)
+    }
+  }, [connectionId, filter])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const acknowledge = async (b: InboundBooking) => {
+    setBusyId(b.id)
+    try {
+      const res = await fetch(`/api/osta/channels/bookings/${b.id}/acknowledge`, { method: "POST" })
+      if (!res.ok) {
+        toast.error("Could not acknowledge")
+        return
+      }
+      toast.success("Acknowledged")
+      await load()
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  if (loading) return <Skeleton className="h-48 w-full" />
+  if (failed) return <ErrorState onRetry={() => void load()} />
+
+  return (
+    <div className="space-y-4">
+      {/* The one thing on this screen that needs a human today. */}
+      {overbookings > 0 && (
+        <div className="flex items-start gap-3 rounded-md border border-destructive/30 bg-destructive-muted px-4 py-3">
+          <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-destructive" />
+          <div className="text-sm">
+            <p className="font-semibold text-destructive">
+              {overbookings} {overbookings === 1 ? "booking exceeds" : "bookings exceed"} the available rooms
+            </p>
+            <p className="text-destructive/90">
+              These were accepted because the booking channel had already confirmed them to the guest. The hotel sees them on its
+              Hub overview. Acknowledge each one once the hotel has found the guest a room.
+            </p>
+          </div>
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-3">
+        <Select value={filter} onValueChange={(v) => setFilter(v ?? ALL)}>
+          <SelectTrigger className="w-[200px] max-sm:w-auto max-sm:min-w-0 max-sm:flex-1">
+            <SelectValue>{FILTER_LABELS[filter] ?? FILTER_LABELS[ALL]}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ALL}>{FILTER_LABELS[ALL]}</SelectItem>
+            <SelectItem value="overbookings">{FILTER_LABELS.overbookings}</SelectItem>
+            <SelectItem value="problems">{FILTER_LABELS.problems}</SelectItem>
+          </SelectContent>
+        </Select>
+        {problems > 0 && <Badge variant="secondary">{problems} need attention</Badge>}
+        <Button variant="outline" size="sm" onClick={() => void load()} className="ml-auto">
+          <RefreshCw className="h-4 w-4 mr-2" />
+          Refresh
+        </Button>
+      </div>
+
+      {bookings.length === 0 ? (
+        <EmptyState
+          icon={ArrowLeftRight}
+          title="No bookings received"
+          description="Bookings from Booking.com, Expedia, Airbnb and Agoda appear here once the hotel is live."
+        />
+      ) : (
+        <>
+          {/* Phone view — the table is six columns wide (seven with the action column),
+              unreadable on a narrow screen. Each booking becomes a card instead. */}
+          <MobileCardList>
+            {bookings.map((b) => (
+              <MobileCard
+                key={b.id}
+                tone={b.isOverbooking && !b.acknowledgedAt ? "danger" : undefined}
+                title={<span className="font-mono">{b.externalBookingId}</span>}
+                badge={
+                  <>
+                    {b.isOverbooking && (
+                      <Badge variant={b.acknowledgedAt ? "secondary" : "destructive"}>
+                        {b.acknowledgedAt ? "Overbooking (seen)" : "Overbooking"}
+                      </Badge>
+                    )}
+                    {b.channelStatus && !b.isOverbooking && <Badge variant="secondary">{b.channelStatus}</Badge>}
+                  </>
+                }
+                meta={[
+                  { label: "Stay", value: <span className="whitespace-nowrap">{fmtDate(b.arrival)} → {fmtDate(b.departure)}</span> },
+                  {
+                    label: "Room type",
+                    value: b.roomTypeName ?? (
+                      <span className="font-normal text-muted-foreground">
+                        unmapped{b.externalRoomId ? ` (${b.externalRoomId})` : ""}
+                      </span>
+                    ),
+                  },
+                  { label: "Channel", value: <>{b.channelName ?? "—"} · {b.source === "WEBHOOK" ? "webhook" : "poll"}</>, wide: true },
+                ]}
+                actions={
+                  canManage && b.isOverbooking && !b.acknowledgedAt ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="min-h-11 w-full"
+                      disabled={busyId === b.id}
+                      onClick={() => void acknowledge(b)}
+                    >
+                      Acknowledge
+                    </Button>
+                  ) : undefined
+                }
+              >
+                <div className="space-y-1">
+                  <p><ConversionStatus b={b} /></p>
+                  {b.overbookingNote && <p className="text-xs text-destructive">{b.overbookingNote}</p>}
+                </div>
+              </MobileCard>
+            ))}
+          </MobileCardList>
+
+          <div className="hidden overflow-x-auto rounded-md border border-border md:block">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Channel reference</TableHead>
+                <TableHead>Stay</TableHead>
+                <TableHead>Room type</TableHead>
+                <TableHead>Channel</TableHead>
+                <TableHead>Status</TableHead>
+                {canManage && <TableHead />}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {bookings.map((b) => (
+                <TableRow key={b.id} className={b.isOverbooking && !b.acknowledgedAt ? "bg-destructive-muted/40" : ""}>
+                  <TableCell>
+                    <span className="font-mono text-xs">{b.externalBookingId}</span>
+                  </TableCell>
+                  <TableCell className="whitespace-nowrap text-sm">
+                    {fmtDate(b.arrival)} → {fmtDate(b.departure)}
+                  </TableCell>
+                  <TableCell className="text-sm">
+                    {b.roomTypeName ?? (
+                      <span className="text-muted-foreground">
+                        unmapped{b.externalRoomId ? ` (${b.externalRoomId})` : ""}
+                      </span>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-sm">
+                    {b.channelName ?? "—"}
+                    <div className="text-xs text-muted-foreground">{b.source === "WEBHOOK" ? "webhook" : "poll"}</div>
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex flex-col gap-1">
+                      {b.isOverbooking && (
+                        <Badge variant={b.acknowledgedAt ? "secondary" : "destructive"}>
+                          {b.acknowledgedAt ? "Overbooking (seen)" : "Overbooking"}
+                        </Badge>
+                      )}
+                      {b.channelStatus && !b.isOverbooking && <Badge variant="secondary">{b.channelStatus}</Badge>}
+                      <ConversionStatus b={b} />
+                      {b.overbookingNote && <span className="text-xs text-destructive">{b.overbookingNote}</span>}
+                    </div>
+                  </TableCell>
+                  {canManage && (
+                    <TableCell className="text-right">
+                      {b.isOverbooking && !b.acknowledgedAt && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={busyId === b.id}
+                          onClick={() => void acknowledge(b)}
+                        >
+                          Acknowledge
+                        </Button>
+                      )}
+                    </TableCell>
+                  )}
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          </div>
+        </>
+      )}
+
+      <p className="text-xs text-muted-foreground">
+        Received bookings become reservations automatically on the next scheduled run once their room type is mapped and
+        this property has a default rate plan for channel bookings. A booking that is waiting says what it needs —
+        fix that and it converts on the next run. Bookings cancelled at the channel before conversion are not converted.
+      </p>
+    </div>
+  )
+}

@@ -24,28 +24,25 @@ const { channelTarget } = await import("../helpers/channel");
 const { createSession, destroySession } = await import("@/lib/auth");
 const { isEncryptedSecret, decryptSecret } = await import("@/lib/secret-crypto");
 const { ensureRoles, SYSTEM_ROLE_DEFS } = await import("../../prisma/rbac-seed-data");
-const { createConnection, toPublicConnection, testConnection, getPropertyConnection } = await import(
+const { createConnection, toPublicConnection, testConnection } = await import(
   "@/lib/channels/connection"
 );
 const { daysUntilRefreshTokenExpiry, needsKeepAlive, isAccessTokenStale, REFRESH_TOKEN_IDLE_DAYS } = await import(
-  "@/lib/channels/providers/beds24/client"
+  "../channels/token-vendor/client"
 );
-const connectionsRoute = await import("@/app/api/hub/connections/route");
-const connectionByIdRoute = await import("@/app/api/hub/connections/[id]/route");
-const webhookRoute = await import("@/app/api/hub/connections/[id]/webhook/route");
 const { hashWebhookToken } = await import("@/lib/channels/webhook-token");
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** Stub Beds24's HTTP surface so no test ever makes a real outbound call. */
-function stubBeds24(response: unknown, ok = true, status = 200) {
+/** Stub TokenCM's HTTP surface so no test ever makes a real outbound call. */
+function stubTokenCm(response: unknown, ok = true, status = 200) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => ({ ok, status, json: async () => response }) as unknown as Response)
   );
 }
 
-describe("Channel manager connection (Beds24)", () => {
+describe("Channel manager connection (TokenCM)", () => {
   let enterpriseAId: string;
   let enterpriseBId: string;
   let adminAId: string;
@@ -159,7 +156,7 @@ describe("Channel manager connection (Beds24)", () => {
   // ---------------------------------------------------------------------------
 
   it("stores the refresh token encrypted at rest, never as plaintext", async () => {
-    stubBeds24({ refreshToken: "plaintext-refresh-abc", token: "access-xyz", expiresIn: 86400 });
+    stubTokenCm({ refreshToken: "plaintext-refresh-abc", token: "access-xyz", expiresIn: 86400 });
 
     const created = await createConnection({
       ...(await channelTarget(enterpriseAId)),
@@ -178,7 +175,7 @@ describe("Channel manager connection (Beds24)", () => {
   });
 
   it("the public connection shape carries no token fields at all", async () => {
-    stubBeds24({ refreshToken: "secret-refresh", token: "secret-access", expiresIn: 86400 });
+    stubTokenCm({ refreshToken: "secret-refresh", token: "secret-access", expiresIn: 86400 });
     const created = await createConnection({
       ...(await channelTarget(enterpriseAId)),
       name: `Redact ${Date.now()}`,
@@ -198,8 +195,8 @@ describe("Channel manager connection (Beds24)", () => {
     expect(pub.hasCredentials).toBe(true);
   });
 
-  it("does not persist a connection when Beds24 rejects the invite code", async () => {
-    stubBeds24({ error: "Invalid invite code" }, false, 401);
+  it("does not persist a connection when TokenCM rejects the invite code", async () => {
+    stubTokenCm({ error: "Invalid invite code" }, false, 401);
     const before = await prisma.channelConnection.count({ where: { enterpriseId: enterpriseAId } });
 
     await expect(
@@ -211,7 +208,7 @@ describe("Channel manager connection (Beds24)", () => {
   });
 
   it("a failed health check records the reason and marks the connection ERROR", async () => {
-    stubBeds24({ refreshToken: "r", token: "a", expiresIn: 86400 });
+    stubTokenCm({ refreshToken: "r", token: "a", expiresIn: 86400 });
     const created = await createConnection({
       ...(await channelTarget(enterpriseAId)),
       name: `Health ${Date.now()}`,
@@ -219,7 +216,7 @@ describe("Channel manager connection (Beds24)", () => {
     });
     expect(created.status).toBe("CONNECTED");
 
-    stubBeds24({ error: "Refresh token expired" }, false, 401);
+    stubTokenCm({ error: "Refresh token expired" }, false, 401);
     const checked = await testConnection(created.id);
 
     expect(checked.status).toBe("ERROR");
@@ -227,36 +224,9 @@ describe("Channel manager connection (Beds24)", () => {
     expect(checked.lastHealthCheckAt).toBeTruthy();
   });
 
-  // ---------------------------------------------------------------------------
-  // Access control
-  // ---------------------------------------------------------------------------
-
-  it("a PROPERTY-scoped admin reads their own property's connection, never another property's", async () => {
-    stubBeds24({ refreshToken: "r-own", token: "a-own", expiresIn: 86400 });
-    const own = await createConnection({
-      provider: "BEDS24",
-      propertyId: scopedPropertyId,
-      externalPropertyId: `ext-own-${Date.now()}`,
-      name: `Own ${Date.now()}`,
-      setup: { inviteCode: "own" },
-    });
-    const sibling = await channelTarget(enterpriseAId);
-    await createConnection({ ...sibling, name: `Sibling ${Date.now()}`, setup: { inviteCode: "sib" } });
-
-    const get = (propertyId: string) =>
-      connectionsRoute.GET(new Request(`http://localhost/api/hub/connections?propertyId=${propertyId}`));
-    cookieJar.clear();
-    await createSession(propertyScopedUserId);
-    const mine = await get(scopedPropertyId);
-    expect(mine.status).toBe(200);
-    expect((await mine.json()).connection.id).toBe(own.id);
-    expect((await get(sibling.propertyId)).status).toBe(403);
-    await destroySession();
-  });
-
   it("one connection per property — a second one for the same property is refused before the invite code is spent", async () => {
     const target = await channelTarget(enterpriseAId);
-    stubBeds24({ refreshToken: "r-1", token: "a-1", expiresIn: 86400 });
+    stubTokenCm({ refreshToken: "r-1", token: "a-1", expiresIn: 86400 });
     const first = await createConnection({ ...target, name: `First ${Date.now()}`, setup: { inviteCode: "one" } });
     expect(await prisma.channelPropertyLink.count({ where: { connectionId: first.id, propertyId: target.propertyId } })).toBe(1);
 
@@ -266,116 +236,4 @@ describe("Channel manager connection (Beds24)", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("connections are scoped to the caller's own enterprise", async () => {
-    stubBeds24({ refreshToken: "r-a", token: "a-a", expiresIn: 86400 });
-    const target = await channelTarget(enterpriseAId);
-    await createConnection({ ...target, name: `Scoped ${Date.now()}`, setup: { inviteCode: "x" } });
-    expect(await getPropertyConnection(target.propertyId)).not.toBeNull();
-
-    // Enterprise B's admin cannot read enterprise A's property at all.
-    cookieJar.clear();
-    await createSession(adminBId);
-    const res = await connectionsRoute.GET(new Request(`http://localhost/api/hub/connections?propertyId=${target.propertyId}`));
-    expect(res.status).toBe(403);
-    await destroySession();
-  });
-
-  // ---------------------------------------------------------------------------
-  // Self-service (2026-10-14): each enterprise connects to its OWN Beds24 account.
-  // ---------------------------------------------------------------------------
-
-  const post = (body: unknown) =>
-    connectionsRoute.POST(
-      new Request("http://localhost/api/hub/connections", { method: "POST", body: JSON.stringify(body) })
-    );
-  const ctxFor = (id: string) => ({ params: Promise.resolve({ id }) });
-
-  it("an enterprise admin connects its own property with its own invite code", async () => {
-    stubBeds24({ refreshToken: "r-self", token: "a-self", expiresIn: 86400 });
-    const target = await channelTarget(enterpriseAId);
-
-    cookieJar.clear();
-    await createSession(adminAId);
-    const res = await post({ ...target, name: "Self connect", inviteCode: "mine" });
-    expect(res.status).toBe(201);
-    const { connection } = await res.json();
-    expect(connection.status).toBe("CONNECTED");
-    expect("refreshToken" in connection).toBe(false);
-    expect(await prisma.channelPropertyLink.count({ where: { propertyId: target.propertyId } })).toBe(1);
-    // The action lands in the enterprise's own activity trail.
-    expect(
-      await prisma.userActivityLog.count({ where: { enterpriseId: enterpriseAId, entityId: connection.id, action: "CREATE" } })
-    ).toBe(1);
-    await destroySession();
-  });
-
-  it("a PROPERTY-scoped admin can connect only their own property", async () => {
-    const sibling = await channelTarget(enterpriseAId);
-    const fetchSpy = vi.fn();
-    vi.stubGlobal("fetch", fetchSpy);
-
-    cookieJar.clear();
-    await createSession(propertyScopedUserId);
-    const res = await post({ ...sibling, name: "Not mine", inviteCode: "x" });
-    expect(res.status).toBe(403);
-    // Refused before the single-use invite code is spent.
-    expect(fetchSpy).not.toHaveBeenCalled();
-    expect(await prisma.channelConnection.findUnique({ where: { propertyId: sibling.propertyId } })).toBeNull();
-    await destroySession();
-  });
-
-  it("another enterprise's admin cannot connect, re-authorize or remove this enterprise's property", async () => {
-    stubBeds24({ refreshToken: "r-x", token: "a-x", expiresIn: 86400 });
-    const existing = await createConnection({ ...(await channelTarget(enterpriseAId)), name: `Guarded ${Date.now()}`, setup: { inviteCode: "g" } });
-    const foreign = await channelTarget(enterpriseAId);
-
-    const fetchSpy = vi.fn();
-    vi.stubGlobal("fetch", fetchSpy);
-    cookieJar.clear();
-    await createSession(adminBId);
-    expect((await post({ ...foreign, name: "Intruder", inviteCode: "i" })).status).toBe(403);
-    const patch = await connectionByIdRoute.PATCH(
-      new Request("http://localhost/x", { method: "PATCH", body: JSON.stringify({ inviteCode: "i" }) }),
-      ctxFor(existing.id)
-    );
-    expect(patch.status).toBe(403);
-    expect((await connectionByIdRoute.DELETE(new Request("http://localhost/x"), ctxFor(existing.id))).status).toBe(403);
-    expect(fetchSpy).not.toHaveBeenCalled();
-    expect(await prisma.channelConnection.findUnique({ where: { id: existing.id } })).not.toBeNull();
-    await destroySession();
-  });
-
-  it("an enterprise admin re-authorizes, corrects the Beds24 id, mints a webhook and disconnects", async () => {
-    stubBeds24({ refreshToken: "r-1", token: "a-1", expiresIn: 86400 });
-    const existing = await createConnection({ ...(await channelTarget(enterpriseAId)), name: `Manage ${Date.now()}`, setup: { inviteCode: "m" } });
-
-    cookieJar.clear();
-    await createSession(adminAId);
-
-    stubBeds24({ refreshToken: "r-2-new", token: "a-2", expiresIn: 86400 });
-    const reauth = await connectionByIdRoute.PATCH(
-      new Request("http://localhost/x", { method: "PATCH", body: JSON.stringify({ inviteCode: "fresh" }) }),
-      ctxFor(existing.id)
-    );
-    expect(reauth.status).toBe(200);
-    const row = await prisma.channelConnection.findUnique({ where: { id: existing.id } });
-    expect(decryptSecret(row!.refreshToken)).toBe("r-2-new");
-
-    const fix = await connectionByIdRoute.PATCH(
-      new Request("http://localhost/x", { method: "PATCH", body: JSON.stringify({ externalPropertyId: "999111" }) }),
-      ctxFor(existing.id)
-    );
-    expect(fix.status).toBe(200);
-    expect((await prisma.channelPropertyLink.findUnique({ where: { propertyId: existing.propertyId } }))?.externalPropertyId).toBe("999111");
-
-    const hook = await webhookRoute.POST(new Request("http://localhost/x", { method: "POST" }), ctxFor(existing.id));
-    expect(hook.status).toBe(200);
-    const { path } = await hook.json();
-    const stored = await prisma.channelConnection.findUnique({ where: { id: existing.id }, select: { webhookTokenHash: true } });
-    expect(stored!.webhookTokenHash).toBe(hashWebhookToken(path.split("/").pop()!));
-
-    expect((await connectionByIdRoute.DELETE(new Request("http://localhost/x"), ctxFor(existing.id))).status).toBe(200);
-    expect(await prisma.channelConnection.findUnique({ where: { id: existing.id } })).toBeNull();
-    await destroySession();
-  });
 });

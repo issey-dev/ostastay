@@ -182,23 +182,34 @@ checks and the quote.
   price for a night, Night Audit and the booking quote apply the plan's adjustment to the Base
   plan's price, but `src/lib/channels/rates.ts` publishes the Base price unadjusted. It also reads
   a derived plan's own calendar rows first, which the PMS ignores.
-- [ ] 2026-12-22: drop `refreshToken`, `accessToken` and `accessTokenExpiresAt` from
-  `ChannelConnection` one release after Phase 2 (check first: CHANNEL_PROVIDERS_PLAN.md, "Phase 2
-  as built").
+- [ ] 2026-12-22: drop `refreshToken`, `accessToken`, `accessTokenExpiresAt`, `webhookTokenHash` and
+  `managedBy` from `ChannelConnection` one release after 10.1.0, once no connection is on Beds24.
+  `/api/channels/webhook/[token]` can go with them.
+- [ ] 2026-12-22: `channel.sync.*` and `channel.drift.*` alerts from ZimmerStack are received and
+  ignored; show them on the connection in the Osta console.
+- [ ] 2026-12-22: **ZimmerStack pilot**, one hotel for two weeks. Not tried on a real hotel yet: a
+  webhook delivery, going live, and one company key covering several hotels.
+  1. Before 10.1.0 is deployed: close any hotel still live on Beds24 there. It stops being updated.
+  2. ZimmerStack partner portal: make a live company key with `ari:read`, `ari:write`,
+     `channel-bookings:read`, `direct-bookings:read`; save it in Osta > Channel Manager. Add the
+     webhook endpoint shown there with every `channel.booking` and `direct.booking` event and guest
+     contact; save its signing secret in Osta.
+  3. Portal: add the hotel (**this starts billing**), its room types and rate plans, in the property's
+     currency. Give each rate plan a realistic standing price: a price under a tenth of it or over
+     ten times it is refused and the night closed.
+  4. Osta: switch the add-on on, connect the hotel, map every room type and rate plan, set the
+     default rate plan. The price calendar needs the next 365 nights.
+  5. Connect the OTAs in ZimmerStack, after disconnecting any other channel manager from them. Compare
+     a month of the preview with the availability grid. Send a year of prices, Check again, Go live.
+  6. One real booking on an OTA and one on the hotel's website, then cancel both. Each must arrive
+     within a minute. If it takes 15, the webhook or its secret is wrong.
+  7. Daily for two weeks: three dates on each extranet against the PMS (a busy one, a stop sale, one
+     far ahead); no unexplained `ari.push.refused`; every OTA booking there once, none waiting.
+  8. **Stop on** a double booking, a missed booking or a wrong price: close the hotel in ZimmerStack
+     **first**, then switch Share off. Share off alone leaves the last rooms and prices on sale.
 - [ ] After deploying 9.13.0, run the card-data scrub on production once (dry run, then `--apply`;
   commands in DEPLOY.md, "Removing card data from channel bookings") to strip card data from
   channel bookings and logs stored before the no-card-data rule.
-- [ ] Beds24 card data is not fully confirmed: its V2 spec lists `stripeToken` / `pcibookingToken`
-  on bookings and a webhook `additionalData` option (`CVC`, `token`) with no description. Both are
-  stripped now; ask Beds24 support what they contain if Beds24 stays.
-- [ ] Keep-alive failure emails go only to Uppsolut ops; a self-connected enterprise should get
-  them too. Needs a recipient rule.
-- [ ] No flag says who set a connection up (self or Uppsolut-managed); add
-  `ChannelConnection.managedBy` if Uppsolut-managed ones should hide re-authorize and disconnect.
-- [ ] The Beds24 rate-limit headers (`X-FiveMinCreditLimit-Remaining`, `-ResetsIn`) are not read.
-- [ ] No live sandbox account to exercise inbound conversion end to end.
-- [ ] Guide: add screenshots of Beds24's own screens; verify the listed scopes against a live
-  invite-code screen.
 - [ ] Renaming or deleting a meal plan is not checked against channel defaults or website
   settings. Deleting a parent rate plan silently makes its derived plans independent.
 
@@ -224,8 +235,6 @@ checks and the quote.
 - [ ] Enter support mode still goes through the Support Access page; the Channel tab links out;
   no internal-notes field.
 - [ ] Owner call: remove the Licensing page's enterprise picker?
-- [ ] Channel privacy back-fill: a connection whose activity-log row was deleted falls back to
-  ENTERPRISE (private). Check production rows after deploy.
 - [ ] Billing "Up next to invoice" assumes monthly periods back to back; it misleads if invoices
   are ever quarterly or irregular. Platform-mail usage is not on the Billing page.
 - [ ] Support Access log shows only the signed-in Osta user's own requests; a team-wide log needs
@@ -237,8 +246,6 @@ checks and the quote.
   Billing; "Send reminder" for an overdue licence invoice (no email path exists).
 - [ ] Tenant-facing "my licence, my invoices" read-only view; show the GRACE `licenseWarning` on
   the login form.
-- [ ] `tests/business-rules/channel-connection.test.ts` "token expiry days" is flaky under a
-  full suite run (time-boundary maths).
 
 ### Security and platform
 

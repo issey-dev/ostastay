@@ -1173,21 +1173,9 @@ function OpsRibbon({ data, dash }: { data: DashboardOverview; dash: string }) {
   }
 
   if (data.integrations) {
-    const i = data.integrations
-    const unhealthy = i.failedInbound > 0 || i.syncErrors24h > 0
+    const { connected } = data.integrations
     chips.push(
-      <Chip
-        key="chan"
-        icon={Layers}
-        tone={i.connections === 0 ? "neutral" : unhealthy ? "danger" : "success"}
-        label={
-          i.connections === 0
-            ? "No channel connections"
-            : unhealthy
-              ? `Channel issues — ${i.failedInbound} failed, ${i.syncErrors24h} sync errors (24h)`
-              : `${i.activeConnections}/${i.connections} channels connected${i.pendingInbound ? ` · ${i.pendingInbound} pending` : ""}`
-        }
-      />
+      <Chip key="chan" icon={Layers} tone={connected ? "success" : "neutral"} label={connected ? "Channel manager connected" : "Channel manager not connected"} />
     )
   }
 

@@ -14,14 +14,14 @@ const { listPreferences } = await import("@/lib/notifications/preferences")
 
 const NOW = new Date("2026-11-10T12:00:00Z")
 const approval: InboxItem = { kind: "approval", id: "approval:p1", propertyId: "p1", propertyName: "Lagoon Retreat", propertyCode: "LR", enterpriseId: "e1", enterpriseName: "Veyo", submittedAt: "2026-11-09T00:00:00Z", used: 1, cap: 2 }
-const channel: InboxItem = { kind: "channel", id: "channel:c1", connectionId: "c1", connectionName: "Beds24", enterpriseName: "Veyo", propertyName: "Beach", lastError: "token rejected", lastHealthCheckAt: null }
+const channel: InboxItem = { kind: "channel", id: "channel:c1", connectionId: "c1", connectionName: "TokenCM", enterpriseName: "Veyo", propertyName: "Beach", lastError: "token rejected", lastHealthCheckAt: null }
 const license: InboxItem = { kind: "license", id: "license:e1", enterpriseId: "e1", enterpriseName: "Veyo", state: "GRACE", expiresAt: "2026-11-01T00:00:00Z", graceEndsAt: "2026-11-15T00:00:00Z" }
 const billing = (daysOverdue: number): InboxItem => ({ kind: "billing", id: "billing:i1", invoiceId: "i1", invoiceNo: "LI-0001", enterpriseId: "e1", enterpriseName: "Veyo", amount: 1200, currency: "USD", issuedAt: "2026-10-01T00:00:00Z", dueAt: null, daysOverdue })
 
 describe("platform alert wording and dedupe", () => {
   it("each kind of inbox item becomes its own kind of notification with a link into the console", () => {
     expect(ostaAlertFor(approval, NOW)).toMatchObject({ type: "OSTA_PROPERTY_REVIEW", url: "/osta/properties/p1", dedupeKey: "OSTA_PROPERTY_REVIEW:p1" })
-    expect(ostaAlertFor(channel, NOW)).toMatchObject({ type: "OSTA_CHANNEL_FAILING", url: "/osta/channel-manager" })
+    expect(ostaAlertFor(channel, NOW)).toMatchObject({ type: "OSTA_CHANNEL_FAILING", url: "/osta/channel-manager/c1" })
     expect(ostaAlertFor(license, NOW)).toMatchObject({ type: "OSTA_LICENSE", url: "/osta/enterprises/e1" })
     expect(ostaAlertFor(billing(0), NOW)).toMatchObject({ type: "OSTA_BILLING", url: "/osta/billing" })
   })

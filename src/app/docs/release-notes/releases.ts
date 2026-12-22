@@ -17,6 +17,25 @@ export type Release = {
 
 export const RELEASES: Release[] = [
   {
+    version: "10.1.0",
+    date: "2026-12-22",
+    highlights: "A new channel manager, ZimmerStack, set up and run for you by Uppsolut. Your hotel sells on the booking sites; there is nothing to connect, map or look after.",
+    new: [
+      "ZimmerStack is now the channel manager for every property, as an add-on to your licence. It sends your rooms and prices to Booking.com, Expedia, Airbnb, Agoda and other booking sites, and their bookings arrive as reservations.",
+      "Uppsolut connects each property, matches its rooms and rates, and watches the connection. Contact Uppsolut to connect a property or to change what is sold online.",
+      "A booking for several rooms arrives as one reservation per room. If the guest drops a room, only that room is cancelled.",
+    ],
+    improved: [
+      "The Channel Manager page in the Hub now shows one thing: whether the property is connected. The Mapping, Inbound Bookings and Exchange Log pages have moved to Uppsolut.",
+      "A night without a price is closed on the booking sites until you enter one, so a room is never sold at a price you did not set.",
+      "An overbooked online booking is shown on the Hub Overview with its booking number until it is resolved.",
+      "Uppsolut is told as soon as a connection stops working, so you no longer receive that notification.",
+    ],
+    fixed: [
+      "A booking with several rooms could be reported as an overbooking because of its own other rooms.",
+    ],
+  },
+  {
     version: "9.13.0",
     date: "2026-12-22",
     highlights: "When a booking site cancels or changes a booking that is already a reservation, the system now follows it: safe cancellations happen by themselves, everything else is shown on the reservation for the desk.",

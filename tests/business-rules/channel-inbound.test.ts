@@ -21,14 +21,14 @@ vi.mock("next/headers", () => ({
 }));
 
 const { prisma } = await import("@/lib/db");
-const { parseBeds24Booking, extractBookings, isCancelledStatus } = await import(
-  "@/lib/channels/providers/beds24/parse"
+await import("../channels/token-vendor/register");
+const { parseTokenCmBooking, extractBookings, isCancelledStatus } = await import(
+  "../channels/token-vendor/parse"
 );
 const { ingestBooking, ingestBookings } = await import("@/lib/channels/inbound/ingest");
 const { generateWebhookToken, hashWebhookToken } = await import("@/lib/channels/webhook-token");
 const { createSession, destroySession } = await import("@/lib/auth");
 const webhookRoute = await import("@/app/api/channels/webhook/[token]/route");
-const generateWebhookRoute = await import("@/app/api/hub/connections/[id]/webhook/route");
 
 function day(offset: number): Date {
   const n = new Date();
@@ -45,9 +45,9 @@ describe("Inbound bookings", () => {
   // the heaviest testing.
   // ---------------------------------------------------------------------------
 
-  describe("parseBeds24Booking", () => {
+  describe("parseTokenCmBooking", () => {
     it("reads a well-formed booking", () => {
-      const p = parseBeds24Booking({
+      const p = parseTokenCmBooking({
         id: 998877,
         roomId: 12345,
         firstName: "Ada",
@@ -63,7 +63,7 @@ describe("Inbound bookings", () => {
         status: "confirmed",
       });
 
-      // Numeric ids are coerced to strings — Beds24 sends them both ways.
+      // Numeric ids are coerced to strings — TokenCM sends them both ways.
       expect(p.externalBookingId).toBe("998877");
       expect(p.externalRoomId).toBe("12345");
       expect(p.guestFirstName).toBe("Ada");
@@ -74,7 +74,7 @@ describe("Inbound bookings", () => {
     });
 
     it("parses dates at LOCAL midnight, not UTC", () => {
-      const p = parseBeds24Booking({ id: "1", roomId: "2", arrival: "2026-09-01", departure: "2026-09-02" });
+      const p = parseTokenCmBooking({ id: "1", roomId: "2", arrival: "2026-09-01", departure: "2026-09-02" });
       // new Date("2026-09-01") would be UTC midnight, which in any timezone ahead of UTC is
       // 31 August locally — a guest arriving a day early in the system.
       expect(p.arrival!.getFullYear()).toBe(2026);
@@ -85,7 +85,7 @@ describe("Inbound bookings", () => {
     it("accepts alternative field spellings", () => {
       // The field names are unverified, so several plausible ones are read. Missing the
       // real one would mean bookings arriving blank.
-      const p = parseBeds24Booking({
+      const p = parseTokenCmBooking({
         bookingId: "B-1",
         roomid: "R-1",
         checkIn: "2026-10-01",
@@ -100,21 +100,21 @@ describe("Inbound bookings", () => {
     });
 
     it("reports what is missing instead of throwing", () => {
-      const p = parseBeds24Booking({ firstName: "Nobody" });
+      const p = parseTokenCmBooking({ firstName: "Nobody" });
       expect(p.problem).toContain("no booking id");
       expect(p.problem).toContain("no room id");
       expect(p.problem).toContain("no arrival date");
     });
 
     it("rejects a stay that does not move forward", () => {
-      const p = parseBeds24Booking({ id: "1", roomId: "2", arrival: "2026-09-05", departure: "2026-09-05" });
+      const p = parseTokenCmBooking({ id: "1", roomId: "2", arrival: "2026-09-05", departure: "2026-09-05" });
       expect(p.problem).toContain("departure is not after arrival");
     });
 
     it("survives a non-object payload", () => {
-      expect(parseBeds24Booking(null).problem).toBeTruthy();
-      expect(parseBeds24Booking("nonsense").problem).toBeTruthy();
-      expect(parseBeds24Booking([1, 2]).problem).toBeTruthy();
+      expect(parseTokenCmBooking(null).problem).toBeTruthy();
+      expect(parseTokenCmBooking("nonsense").problem).toBeTruthy();
+      expect(parseTokenCmBooking([1, 2]).problem).toBeTruthy();
     });
 
     it("extractBookings handles every plausible envelope", () => {
@@ -183,7 +183,7 @@ describe("Inbound bookings", () => {
         data: {
           propertyId,
           enterpriseId,
-          provider: "BEDS24",
+          provider: "TOKENCM",
           name: `In Conn ${Date.now()}`,
           refreshToken: "x",
           webhookTokenHash: hashWebhookToken(webhookToken),
@@ -257,7 +257,7 @@ describe("Inbound bookings", () => {
         enterpriseId,
         connectionId,
         raw: booking("BK-1"),
-        source: "WEBHOOK", parse: parseBeds24Booking, isCancelled: isCancelledStatus,
+        source: "WEBHOOK", parse: parseTokenCmBooking, isCancelled: isCancelledStatus,
       });
       expect(r.status).toBe("CREATED");
 
@@ -272,12 +272,12 @@ describe("Inbound bookings", () => {
     });
 
     it("is IDEMPOTENT — the same booking twice updates, never duplicates", async () => {
-      await ingestBooking({ enterpriseId, connectionId, raw: booking("BK-2"), source: "WEBHOOK", parse: parseBeds24Booking, isCancelled: isCancelledStatus });
+      await ingestBooking({ enterpriseId, connectionId, raw: booking("BK-2"), source: "WEBHOOK", parse: parseTokenCmBooking, isCancelled: isCancelledStatus });
       const second = await ingestBooking({
         enterpriseId,
         connectionId,
         raw: booking("BK-2", { numAdult: 3 }),
-        source: "POLL", parse: parseBeds24Booking, isCancelled: isCancelledStatus,
+        source: "POLL", parse: parseTokenCmBooking, isCancelled: isCancelledStatus,
       });
 
       // Webhook delivery is at-least-once and the poller re-reads overlapping windows, so
@@ -297,7 +297,7 @@ describe("Inbound bookings", () => {
         enterpriseId,
         connectionId,
         raw: booking("BK-3", { roomId: "beds-unknown" }),
-        source: "WEBHOOK", parse: parseBeds24Booking, isCancelled: isCancelledStatus,
+        source: "WEBHOOK", parse: parseTokenCmBooking, isCancelled: isCancelledStatus,
       });
 
       expect(r.status).toBe("CREATED");
@@ -313,7 +313,7 @@ describe("Inbound bookings", () => {
         enterpriseId,
         connectionId,
         raw: { roomId: "beds-std", arrival: iso(1), departure: iso(2) },
-        source: "WEBHOOK", parse: parseBeds24Booking, isCancelled: isCancelledStatus,
+        source: "WEBHOOK", parse: parseTokenCmBooking, isCancelled: isCancelledStatus,
       });
 
       expect(r.status).toBe("REJECTED");
@@ -353,7 +353,7 @@ describe("Inbound bookings", () => {
         enterpriseId,
         connectionId,
         raw: booking("BK-OVER", { arrival: iso(50), departure: iso(52) }),
-        source: "WEBHOOK", parse: parseBeds24Booking, isCancelled: isCancelledStatus,
+        source: "WEBHOOK", parse: parseTokenCmBooking, isCancelled: isCancelledStatus,
       });
 
       // D-7 rule 4: the channel already confirmed this to the guest, so refusing is not
@@ -372,7 +372,7 @@ describe("Inbound bookings", () => {
         enterpriseId,
         connectionId,
         raw: booking("BK-CANCEL", { arrival: iso(50), departure: iso(52), status: "cancelled" }),
-        source: "WEBHOOK", parse: parseBeds24Booking, isCancelled: isCancelledStatus,
+        source: "WEBHOOK", parse: parseTokenCmBooking, isCancelled: isCancelledStatus,
       });
       // A cancellation releases inventory; it cannot possibly oversell it.
       expect(r.isOverbooking).toBe(false);
@@ -389,7 +389,7 @@ describe("Inbound bookings", () => {
         enterpriseId,
         connectionId,
         raw: booking("BK-OVER", { arrival: iso(50), departure: iso(52), numAdult: 4 }),
-        source: "WEBHOOK", parse: parseBeds24Booking, isCancelled: isCancelledStatus,
+        source: "WEBHOOK", parse: parseTokenCmBooking, isCancelled: isCancelledStatus,
       });
 
       const after = await prisma.channelInboundBooking.findFirst({ where: { externalBookingId: "BK-OVER" } });
@@ -403,7 +403,7 @@ describe("Inbound bookings", () => {
         enterpriseId,
         connectionId,
         bookings: [booking("BK-A"), "not-an-object", booking("BK-B")],
-        source: "POLL", parse: parseBeds24Booking, isCancelled: isCancelledStatus,
+        source: "POLL", parse: parseTokenCmBooking, isCancelled: isCancelledStatus,
       });
 
       expect(results.filter((r) => r.status === "CREATED")).toHaveLength(2);
@@ -497,29 +497,10 @@ describe("Inbound bookings", () => {
 
       expect(hashWebhookToken(a)).toBe(hashWebhookToken(a));
       expect(hashWebhookToken(a)).not.toBe(hashWebhookToken(b));
-      // 32 random bytes, hex — the URL shape Beds24 already holds is unchanged by this
+      // 32 random bytes, hex — the URL shape TokenCM already holds is unchanged by this
       // move, only the storage is.
       expect(a).toMatch(/^[0-9a-f]{64}$/);
       expect(hashWebhookToken(a)).toMatch(/^[0-9a-f]{64}$/);
-    });
-
-    it("the Hub mints a show-once webhook URL for its own connection", async () => {
-      cookieJar.clear();
-      await createSession(hubUserId);
-
-      // Since 2026-10-14 the enterprise pastes the URL into its own Beds24 account, so it
-      // mints it itself. Only the hash is stored; the plaintext path is returned once.
-      const res = await generateWebhookRoute.POST(new Request("http://localhost/x", { method: "POST" }), {
-        params: Promise.resolve({ id: connectionId }),
-      });
-      expect(res.status).toBe(200);
-      const { path } = await res.json();
-      expect(path).toMatch(/^\/api\/channels\/webhook\/.+/);
-      const row = await prisma.channelConnection.findUniqueOrThrow({ where: { id: connectionId } });
-      expect(row.webhookTokenHash).toBe(hashWebhookToken(path.split("/").pop()));
-
-      await destroySession();
-      cookieJar.clear();
     });
 
     it("rotating the stored hash kills the old URL and activates the new one", async () => {

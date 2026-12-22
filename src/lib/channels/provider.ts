@@ -135,7 +135,7 @@ export interface ChannelProvider {
   push(payload: unknown, ctx: ProviderContext): Promise<PushOutcome>;
   /** Required when capabilities.pushConfirmation is DEFERRED. */
   checkPush?(ref: string, ctx: ProviderContext): Promise<PushCheck>;
-  /** Is this a usable value for a rate plan's external-id mapping (e.g. Beds24's price1..16 slots)? */
+  /** Is this a usable value for a rate plan's external-id mapping (some vendors only take a slot number)? */
   isValidRateId(value: string): boolean;
 
   /** Required when capabilities.catalog: the vendor's rooms and rates, to pick from when mapping. */

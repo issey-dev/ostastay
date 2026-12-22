@@ -17,7 +17,7 @@ export default function ConfigurationOverview() {
         rows={[
           [
             <strong key="u">Uppsolut</strong>,
-            "Creates your enterprise and its first property, your licence (how many properties and rooms), the add-ons you bought (Spa, Excursions), the channel-manager connection, and your first administrator account. Approves properties you add later.",
+            "Creates your enterprise and its first property, your licence (how many properties and rooms), the add-ons you bought (Spa, Excursions), the channel manager (set up and run for you), and your first administrator account. Approves properties you add later.",
           ],
           [
             <strong key="a">Your administrator</strong>,

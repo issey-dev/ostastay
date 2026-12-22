@@ -8,7 +8,7 @@ import { maskCardNumbers } from "@/lib/channels/core/card-data";
 // completely. Everything logged goes through here first.
 //
 // The design is deliberately DENY-BY-DEFAULT on keys: a key is redacted unless it is
-// recognisably harmless. That way a field Beds24 adds tomorrow — or one a future developer
+// recognisably harmless. That way a field a vendor adds tomorrow — or one a future developer
 // forgets to think about — is redacted automatically rather than leaked by omission. The
 // opposite arrangement (a blocklist of known-secret names) fails open, which is exactly the
 // wrong direction for credentials.

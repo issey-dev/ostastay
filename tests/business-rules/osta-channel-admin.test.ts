@@ -23,16 +23,13 @@ const { makeChannelProperty } = await import("../helpers/channel");
 const { createSession, destroySession } = await import("@/lib/auth");
 const { ensureRoles, SYSTEM_ROLE_DEFS } = await import("../../prisma/rbac-seed-data");
 const { isEncryptedSecret } = await import("@/lib/secret-crypto");
-const { hashWebhookToken } = await import("@/lib/channels/webhook-token");
 const connectionsRoute = await import("@/app/api/osta/channels/connections/route");
 const connectionByIdRoute = await import("@/app/api/osta/channels/connections/[id]/route");
-const webhookGenRoute = await import("@/app/api/osta/channels/connections/[id]/webhook/route");
 const resyncRoute = await import("@/app/api/osta/channels/connections/[id]/resync/route");
-const publicWebhookRoute = await import("@/app/api/channels/webhook/[token]/route");
 const { pollConnection } = await import("@/lib/channels/inbound/poll");
 
-/** Stub Beds24's HTTP surface so no test ever makes a real outbound call. */
-function stubBeds24(response: unknown, ok = true, status = 200) {
+/** Stub TokenCM's HTTP surface so no test ever makes a real outbound call. */
+function stubTokenCm(response: unknown, ok = true, status = 200) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => ({ ok, status, json: async () => response }) as unknown as Response)
@@ -40,8 +37,8 @@ function stubBeds24(response: unknown, ok = true, status = 200) {
 }
 
 /** Stub for the POLL path: answers the token refresh AND the bookings read, capturing
- *  every requested URL so a test can assert the actual lookback window sent to Beds24. */
-function stubBeds24Poll(bookings: unknown = []) {
+ *  every requested URL so a test can assert the actual lookback window sent to TokenCM. */
+function stubTokenCmPoll(bookings: unknown = []) {
   const urls: string[] = [];
   vi.stubGlobal(
     "fetch",
@@ -55,7 +52,7 @@ function stubBeds24Poll(bookings: unknown = []) {
   return urls;
 }
 
-/** The lookback window actually sent to Beds24, in hours, read off the captured URLs. */
+/** The lookback window actually sent to TokenCM, in hours, read off the captured URLs. */
 function sentLookbackHours(urls: string[]): number {
   const bookingsUrl = urls.find((u) => u.includes("modifiedSince="));
   expect(bookingsUrl).toBeTruthy();
@@ -63,8 +60,7 @@ function sentLookbackHours(urls: string[]): number {
   return (Date.now() - new Date(since).getTime()) / (60 * 60 * 1000);
 }
 
-// The Osta console's cross-tenant channel administration — the master-account topology
-// (.agents/docs/DECISIONS.md, 2026-08-02). The invariant under test throughout: reach
+// The Osta console's cross-tenant channel administration (.agents/docs/DECISIONS.md, 2026-12-22). The invariant under test throughout: reach
 // across tenants is granted by ctx.isInternal and NOTHING else, and every action on a
 // tenant's connection leaves a trace in that tenant's own activity trail.
 describe("Osta platform channel administration", () => {
@@ -126,9 +122,8 @@ describe("Osta platform channel administration", () => {
         data: {
           enterpriseId: ent.id,
           propertyId: property.id,
-          provider: "BEDS24",
+          provider: "TOKENCM",
           name: `Conn ${label}`,
-          managedBy: "OSTA", // the Osta console only manages connections Uppsolut runs (#94)
           refreshToken: "x",
         },
       });
@@ -162,15 +157,10 @@ describe("Osta platform channel administration", () => {
       new Request("http://localhost", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ provider: "BEDS24", propertyId: "any", externalPropertyId: "1", name: "X", inviteCode: "code" }),
+        body: JSON.stringify({ provider: "TOKENCM", propertyId: "any", externalPropertyId: "1", name: "X", inviteCode: "code" }),
       })
     );
     expect(create.status).toBe(403);
-
-    const webhook = await webhookGenRoute.POST(new Request("http://localhost", { method: "POST" }), {
-      params: Promise.resolve({ id: connectionAId }),
-    });
-    expect(webhook.status).toBe(403);
   });
 
   it("an Osta admin lists connections across every enterprise", async () => {
@@ -196,16 +186,16 @@ describe("Osta platform channel administration", () => {
     expect(serialized).not.toContain("webhookTokenHash");
   });
 
-  it("creates a connection FOR a tenant property from an invite code, linking its Beds24 property", async () => {
+  it("creates a connection FOR a tenant property from an invite code, linking its TokenCM property", async () => {
     await createSession(ostaAdminId);
-    stubBeds24({ refreshToken: "beds-refresh", token: "beds-access", expiresIn: 86400 });
+    stubTokenCm({ refreshToken: "beds-refresh", token: "beds-access", expiresIn: 86400 });
     const property = await makeChannelProperty(tenantAId, "Second hotel");
 
     const res = await connectionsRoute.POST(
       new Request("http://localhost", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ provider: "BEDS24", propertyId: property.id, externalPropertyId: "778899", name: "Master-set", inviteCode: "invite-1" }),
+        body: JSON.stringify({ provider: "TOKENCM", propertyId: property.id, externalPropertyId: "778899", name: "Master-set", inviteCode: "invite-1" }),
       })
     );
     expect(res.status).toBe(201);
@@ -216,7 +206,7 @@ describe("Osta platform channel administration", () => {
     expect(row.enterpriseId).toBe(tenantAId);
     expect(row.propertyId).toBe(property.id);
     expect(isEncryptedSecret(row.refreshToken)).toBe(true);
-    // The property's link is made in the same step — the Hub never links anything itself.
+    // The property's link is made in the same step.
     const link = await prisma.channelPropertyLink.findUniqueOrThrow({ where: { propertyId: property.id } });
     expect(link.connectionId).toBe(row.id);
     expect(link.externalPropertyId).toBe("778899");
@@ -238,7 +228,7 @@ describe("Osta platform channel administration", () => {
       new Request("http://localhost", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ provider: "BEDS24", propertyId: ostaProperty.id, externalPropertyId: "1", name: "Nope", inviteCode: "invite-x" }),
+        body: JSON.stringify({ provider: "TOKENCM", propertyId: ostaProperty.id, externalPropertyId: "1", name: "Nope", inviteCode: "invite-x" }),
       })
     );
     // Osta has no operational properties — a connection there can only be a mistake.
@@ -260,40 +250,6 @@ describe("Osta platform channel administration", () => {
 
     const row = await prisma.channelConnection.findUniqueOrThrow({ where: { id: connectionBId } });
     expect(row.rateLimitPauseThreshold).toBe(50);
-  });
-
-  it("generates a webhook URL for a tenant connection — show-once, hash at rest, logged to the tenant", async () => {
-    await createSession(ostaAdminId);
-
-    const res = await webhookGenRoute.POST(new Request("http://localhost", { method: "POST" }), {
-      params: Promise.resolve({ id: connectionAId }),
-    });
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { path: string; regenerated: boolean };
-    const minted = body.path.replace("/api/channels/webhook/", "");
-    expect(minted).toMatch(/^[0-9a-f]{64}$/);
-    expect(body.regenerated).toBe(false);
-
-    // Only the hash is stored — same posture as the Hub's own generate endpoint.
-    const row = await prisma.channelConnection.findUniqueOrThrow({ where: { id: connectionAId } });
-    expect(row.webhookTokenHash).toBe(hashWebhookToken(minted));
-    expect(JSON.stringify(row)).not.toContain(minted);
-
-    // The minted URL authenticates on the public webhook route (empty payload is fine —
-    // authentication is the part under test here).
-    const hook = await publicWebhookRoute.POST(
-      new Request("http://localhost", { method: "POST", body: "{}" }),
-      { params: Promise.resolve({ token: minted }) }
-    );
-    expect(hook.status).toBe(200);
-
-    // And the tenant's trail records that the platform minted it.
-    const trail = await prisma.userActivityLog.findFirst({
-      where: { enterpriseId: tenantAId, entityType: "ChannelConnection", entityId: connectionAId },
-      orderBy: { createdAt: "desc" },
-    });
-    expect(trail).toBeTruthy();
-    expect(trail!.description).toContain("webhook");
   });
 
   // ---------------------------------------------------------------------------
@@ -327,7 +283,7 @@ describe("Osta platform channel administration", () => {
     expect(row.pollLookbackHours).toBe(240);
 
     // Not just stored — the next scheduled poll genuinely reads 240h back.
-    const urls = stubBeds24Poll([]);
+    const urls = stubTokenCmPoll([]);
     const result = await pollConnection(connectionBId);
     expect(result.status).toBe("POLLED");
     expect(sentLookbackHours(urls)).toBeGreaterThan(239.9);
@@ -336,7 +292,7 @@ describe("Osta platform channel administration", () => {
 
   it("deep resync polls with the one-off window, converts in the same action, and persists nothing", async () => {
     await createSession(ostaAdminId);
-    const urls = stubBeds24Poll([]);
+    const urls = stubTokenCmPoll([]);
 
     const res = await resyncRoute.POST(
       new Request("http://localhost", {
@@ -387,7 +343,7 @@ describe("Osta platform channel administration", () => {
 
     const doomedProperty = await makeChannelProperty(tenantBId, "Doomed hotel");
     const doomed = await prisma.channelConnection.create({
-      data: { enterpriseId: tenantBId, propertyId: doomedProperty.id, provider: "BEDS24", name: "Doomed", refreshToken: "x", managedBy: "OSTA" },
+      data: { enterpriseId: tenantBId, propertyId: doomedProperty.id, provider: "TOKENCM", name: "Doomed", refreshToken: "x" },
     });
 
     const res = await connectionByIdRoute.DELETE(new Request("http://localhost", { method: "DELETE" }), {

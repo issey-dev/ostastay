@@ -29,7 +29,6 @@ Everything is in `.agents/docs/`. The only markdown at the repository root is th
 |---|---|---|
 | [`NOTIFICATIONS_PLAN.md`](.agents/docs/NOTIFICATIONS_PLAN.md) | N0 to N3 built (8.10.0); N4 open | The header bell, any notification or toast-like feature, the web manifest, the service worker |
 | [`MARKETING_SITE_MIGRATION_PLAN.md`](.agents/docs/MARKETING_SITE_MIGRATION_PLAN.md) | Not started, on hold | `src/app/info` |
-| [`CHANNEL_PROVIDERS_PLAN.md`](.agents/docs/CHANNEL_PROVIDERS_PLAN.md) | Phase 0 released (9.13.0); Phases 1-2 merged; Phases 3-5 built (branch `feat/channel-providers`); Phase 6 open | `src/lib/channels/**`, adding ZimmerStack or any other channel manager |
 
 ### Finished work: which dev log section to read
 
@@ -42,7 +41,7 @@ Everything is in `.agents/docs/`. The only markdown at the repository root is th
 | `src/app/api/website/v1/**`, API keys | Website API; Booking API: Excursions and Spa |
 | `src/lib/excursion-booking.ts`, `spa-booking.ts`, `spa-lifecycle.ts`, `db-lock.ts` | Excursions booking add-on; Spa booking add-on; Booking API |
 | `src/lib/transport/**`, the Night Audit transport pass, `ReservationTransport` | Transportation module |
-| `src/lib/channels/**`, availability pushed outside the PMS | Hub level and Channel Manager (rule D-7) |
+| `src/lib/channels/**`, `/osta/channel-manager`, availability pushed outside the PMS, adding a channel manager | Channel providers: ZimmerStack; Hub level and Channel Manager (rule D-7) |
 | Reservation status (Tentative, options), Group Blocks for Sources, sell limits, commission, booking markers, capabilities, `/api/agent/**` | Agent Portal and Agent API |
 | Green Tax, MIRA, guest title / gender / ID type, nationality and country lists, `src/lib/mira/**` | MIRA guest registration |
 | Reports | Daily Reports rework |

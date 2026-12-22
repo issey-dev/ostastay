@@ -1,16 +1,17 @@
 import { describe, it, expect } from "vitest";
 import { PROVIDERS, getProvider } from "@/lib/channels/providers/registry";
-import type { Beds24RoomCalendar } from "@/lib/channels/providers/beds24/payload";
+import type { TokenCmRoomCalendar } from "./token-vendor/payload";
 import { getProviderInfo } from "@/lib/channels/providers/info";
 import { describeProviderContract, type ContractFixtures, type WireNight } from "./provider-contract";
 import type { ZimmerStackPayload } from "@/lib/channels/providers/zimmerstack/push";
 import { signStandardWebhook } from "../helpers/standard-webhook";
+import "./token-vendor/register";
 import { FAKE_PULL, FAKE_PUSH, makeFakeProvider, signFake, type FakeCell } from "./fake-provider";
 
 const day = (y: number, m: number, d: number) => new Date(y, m - 1, d);
 
-const beds24: ContractFixtures = {
-  provider: getProvider("BEDS24"),
+const tokenCm: ContractFixtures = {
+  provider: getProvider("TOKENCM"),
   setup: { inviteCode: "invite-code-abcdefghijklmnop" },
   secrets: ["refresh-token-abcdefghijklmnop", "access-token-abcdefghijklmnop"],
   respond: (url) =>
@@ -22,7 +23,7 @@ const beds24: ContractFixtures = {
   rateId: "2",
   badRateIds: ["0", "17", "1.5", "BAR"],
   readPayload: (payload) =>
-    (payload as Beds24RoomCalendar[]).flatMap((room) =>
+    (payload as TokenCmRoomCalendar[]).flatMap((room) =>
       room.calendar.flatMap((range) => {
         const out: WireNight[] = [];
         for (let t = Date.parse(`${range.from}T12:00:00Z`); t <= Date.parse(`${range.to}T12:00:00Z`); t += 86_400_000) {
@@ -139,7 +140,7 @@ const zimmerStack: ContractFixtures = {
   signedBody: { rawBody: '{"type":"zimmerstack.ping","property":{"id":61}}', propertyId: "61" },
 };
 
-const all = [beds24, zimmerStack, fake(FAKE_PUSH), fake(FAKE_PULL)];
+const all = [tokenCm, zimmerStack, fake(FAKE_PUSH), fake(FAKE_PULL)];
 
 describe("provider contract coverage", () => {
   it("every registered channel manager runs the contract, and asks the operator for something", () => {

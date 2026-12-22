@@ -10,7 +10,7 @@ const { prisma } = await import("@/lib/db");
 const { stripCardData, maskCardNumbers, CARD_REMOVED } = await import("@/lib/channels/core/card-data");
 const { redactForLog } = await import("@/lib/channels/redact");
 const { ingestBooking } = await import("@/lib/channels/inbound/ingest");
-const { parseBeds24Booking, isCancelledStatus } = await import("@/lib/channels/providers/beds24/parse");
+const { parseTokenCmBooking, isCancelledStatus } = await import("../channels/token-vendor/parse");
 const { connectProperty, makeChannelProperty } = await import("../helpers/channel");
 
 // DECISIONS.md "Channel bookings never store card details" (2026-11-23).
@@ -44,7 +44,7 @@ describe("Channel card data is never stored", () => {
       expect(value).toEqual(input);
     });
 
-    it("an empty card key (Beds24 sends stripeToken: null on every booking) is dropped but is not 'supplied'", () => {
+    it("an empty card key (TokenCM sends stripeToken: null on every booking) is dropped but is not 'supplied'", () => {
       const { value, cardSupplied } = stripCardData({ id: 7, stripeToken: null, pcibookingToken: "" });
       expect(cardSupplied).toBe(false);
       expect(value).toEqual({ id: 7 });
@@ -76,7 +76,7 @@ describe("Channel card data is never stored", () => {
     });
 
     const ingest = (raw: unknown) =>
-      ingestBooking({ enterpriseId, connectionId, raw, source: "WEBHOOK", parse: parseBeds24Booking, isCancelled: isCancelledStatus });
+      ingestBooking({ enterpriseId, connectionId, raw, source: "WEBHOOK", parse: parseTokenCmBooking, isCancelled: isCancelledStatus });
 
     async function row(id: string) {
       return prisma.channelInboundBooking.findUniqueOrThrow({

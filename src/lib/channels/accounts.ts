@@ -127,14 +127,13 @@ export async function checkAccountProperty(
  */
 export async function claimAccountProperty(
   tx: Prisma.TransactionClient,
-  opts: { accountId: string; externalPropertyId: string; exceptPropertyId?: string }
+  opts: { accountId: string; externalPropertyId: string }
 ): Promise<void> {
   await tx.$executeRaw`SELECT 1 FROM "ChannelProviderAccount" WHERE "id" = ${opts.accountId} FOR UPDATE`;
   const taken = await tx.channelPropertyLink.findFirst({
     where: {
       externalPropertyId: opts.externalPropertyId,
       connection: { accountId: opts.accountId },
-      ...(opts.exceptPropertyId ? { propertyId: { not: opts.exceptPropertyId } } : {}),
     },
     select: { property: { select: { name: true } } },
   });

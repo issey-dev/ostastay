@@ -1,24 +1,17 @@
 import { NextResponse } from "next/server";
-import { ForbiddenError, requirePermission, requireSession } from "@/lib/scope";
 import { logActivity } from "@/lib/activity-log";
 import { listAccounts, saveAccountKey, saveAccountWebhookSecret } from "@/lib/channels/accounts";
 import { makeLogSink } from "@/lib/channels/connection";
 import { channelErrorResponse } from "@/lib/channels/http";
+import { requireChannelAdmin } from "@/lib/channels/osta-access";
 import { getProviderInfo, readSetupInput } from "@/lib/channels/providers/info";
 
-// Uppsolut's own account at each channel manager that customers do not hold a key for. Osta staff
+// Uppsolut's own account at each channel manager that runs on one. Osta staff
 // only. The key and the webhook secret are write-only: nothing here ever returns them.
-
-async function requireOsta(action: "view" | "update") {
-  const ctx = await requireSession();
-  if (!ctx.isInternal) throw new ForbiddenError("Only Osta staff can manage Uppsolut's channel-manager accounts");
-  requirePermission(ctx, "INTEGRATIONS", action);
-  return ctx;
-}
 
 export async function GET() {
   try {
-    await requireOsta("view");
+    await requireChannelAdmin("view");
     return NextResponse.json({ accounts: await listAccounts() });
   } catch (error) {
     return channelErrorResponse(error);
@@ -28,7 +21,7 @@ export async function GET() {
 /** { provider, webhookSecret } or { provider, ...the vendor's setup fields }. */
 export async function PATCH(request: Request) {
   try {
-    const ctx = await requireOsta("update");
+    const ctx = await requireChannelAdmin("update");
     const body = await request.json().catch(() => null);
     const provider = typeof body?.provider === "string" ? body.provider : "";
     const { displayName } = getProviderInfo(provider);

@@ -270,9 +270,8 @@ export async function setRatePlanMapping(params: {
     throw new ForbiddenError("Rate plan does not belong to this property");
   }
 
-  // What counts as a valid external rate id is provider-specific — Beds24 exposes SIXTEEN
-  // NUMBERED PRICE SLOTS (price1..price16) rather than named rates, so a mapping stores a
-  // slot number there, not an arbitrary id (see providers/beds24/payload.ts). Dispatched
+  // What counts as a valid external rate id is provider-specific — some number their
+  // price slots rather than name their rates. Dispatched
   // through the link's own connection so a differently-shaped provider validates by its own
   // rule without this function needing to know about it.
   const provider = getProvider(link.connection.provider);

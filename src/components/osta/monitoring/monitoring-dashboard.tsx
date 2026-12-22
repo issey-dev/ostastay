@@ -41,7 +41,7 @@ type Row = {
   avgMs: number | null
   p95: number | null
   spark: number[]
-  channel: { kind: "osta"; calls: number; failures: number } | { kind: "enterprise"; running: boolean } | null
+  channel: { calls: number; failures: number } | null
   jobs: { runs: number; failures: number } | null
 }
 
@@ -169,7 +169,7 @@ export function MonitoringDashboard() {
       <PageHeader
         title="Monitoring"
         tabTitle="Monitoring · Osta"
-        hint="Database load, slow spots, channel-manager calls (connections Uppsolut runs) and background jobs, for every enterprise or one at a time."
+        hint="Database load, slow spots, channel-manager calls and background jobs, for every enterprise or one at a time."
         description={
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
             {status && <StatusBadge label={status.label} tone={status.tone} dot />}
@@ -284,7 +284,7 @@ function OverviewTab({ data, onScope, onTab }: { data: Overview; onScope: (e: st
     {
       label: "Channel API · failures",
       value: kpis.channelCalls ? `${((kpis.channelFailures / kpis.channelCalls) * 100).toFixed(1)}%` : "—",
-      sub: kpis.channelCalls ? `${kpis.channelFailures} of ${kpis.channelCalls.toLocaleString()} calls` : "no calls by Uppsolut-run links",
+      sub: kpis.channelCalls ? `${kpis.channelFailures} of ${kpis.channelCalls.toLocaleString()} calls` : "no calls",
       spark: kpis.chanFailSpark,
       color: "var(--chart-4)",
       tab: "channel",
@@ -331,7 +331,6 @@ function OverviewTab({ data, onScope, onTab }: { data: Overview; onScope: (e: st
       header: "Channel",
       cell: (r) =>
         !r.channel ? <span className="text-muted-foreground">—</span>
-        : r.channel.kind === "enterprise" ? <StatusBadge label={r.channel.running ? "Own account · running" : "Own account · not running"} tone="neutral" dot />
         : r.channel.failures ? <StatusBadge label={`${r.channel.failures} failed`} tone="danger" dot />
         : <StatusBadge label="OK" tone="success" dot />,
     },

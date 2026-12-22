@@ -161,19 +161,19 @@ export type ChannelAlertConnection = {
  * The channel-manager failure alert — sent to the platform's own ops mailbox, not to the
  * tenant.
  *
- * That recipient choice follows the master-account topology: the channel-manager account belongs to
- * Uppsolut, so a credential that has lapsed is something only we can re-authorize with a
- * fresh invite code. Telling the hotel would be reporting a fault they have no way to fix.
+ * Uppsolut runs every connection on its own account, so telling the hotel would be reporting a
+ * fault they have no way to fix.
  */
 export function buildChannelAlertEmail(params: { connections: ChannelAlertConnection[] }): BuiltEmail {
   const { connections } = params
   const count = connections.length
   const plural = count === 1 ? "connection" : "connections"
+  const NEXT_STEP = "Open Channel Manager in the Osta console, open the connection and choose Check."
 
   // One sentence per provider in the alert: how its credentials lapse, and the way back.
   const idleNotes = [...new Map(connections.filter((c) => c.idleDays > 0).map((c) => [c.provider, c.idleDays]))].map(
     ([provider, days]) =>
-      `A ${provider} refresh token dies after ${days} days unused and cannot be revived — recovering one needs a fresh invite code entered against the connection in the platform console.`
+      `A ${provider} credential dies after ${days} days unused and cannot be revived: the property then has to be connected again.`
   )
 
   const rows = connections
@@ -189,8 +189,8 @@ export function buildChannelAlertEmail(params: { connections: ChannelAlertConnec
 
   const bodyHtml = `
     <p style="margin: 0 0 18px; font-size: 14px; line-height: 1.6; color: #374151;">
-      The scheduled keep-alive could not refresh ${count} channel-manager ${plural}. Until this is
-      resolved, availability and rates will stop publishing and inbound bookings may be missed.
+      ${count} channel-manager ${plural} stopped working. Until this is resolved, availability and
+      rates will stop publishing and inbound bookings may be missed.
     </p>
 
     <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="width: 100%; border-collapse: collapse; margin: 0 0 20px;">
@@ -204,11 +204,11 @@ export function buildChannelAlertEmail(params: { connections: ChannelAlertConnec
     </table>
 
     <p style="margin: 0; font-size: 13px; line-height: 1.6; color: #374151;">
-      ${idleNotes.map(escapeHtml).join("<br />")}
+      ${[NEXT_STEP, ...idleNotes].map(escapeHtml).join("<br />")}
     </p>`
 
   const text = [
-    `${count} channel-manager ${plural} failed the scheduled keep-alive.`,
+    `${count} channel-manager ${plural} stopped working.`,
     ``,
     `Until this is resolved, availability and rates will stop publishing and inbound`,
     `bookings may be missed.`,
@@ -217,6 +217,7 @@ export function buildChannelAlertEmail(params: { connections: ChannelAlertConnec
       (c) => `- ${c.enterpriseName} / ${c.connectionName} (${c.provider}): ${c.error ?? "Unknown error"}`
     ),
     ``,
+    NEXT_STEP,
     ...idleNotes,
   ].join("\n")
 

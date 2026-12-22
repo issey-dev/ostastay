@@ -1,4 +1,3 @@
-import { notifyChannelConnectionFailed } from "@/lib/notifications/producers";
 import { scanGroupCutoffs, scanOpenShifts, scanTransportAttention } from "@/lib/notifications/scans";
 import { scanOstaInbox } from "@/lib/notifications/osta-scan";
 import { pruneNotifications } from "@/lib/notifications/retention";
@@ -34,22 +33,34 @@ import { syncMiraProperty } from "@/lib/mira/sync";
 // reported a month later, short enough that the table does not grow without bound.
 export const SYNC_LOG_RETENTION_DAYS = 60;
 
+type NewlyFailed = { name: string; provider: string; error: string | null };
+
 /**
- * Email the platform's ops mailbox that channel connections have just broken.
+ * Email Uppsolut's ops mailbox that channel connections have just broken. Only ever call it for
+ * ones that worked until now: re-sending on every sweep is how an alert mailbox becomes one
+ * nobody reads. The hotel is not told; Uppsolut runs every connection.
  *
- * Never throws and never blocks the job: alerting is a side channel, and a mail server
- * being down must not turn a keep-alive sweep that did its work into a FAILED run.
- *
- * Silent when PLATFORM_ALERT_EMAIL or platform SMTP is unset — a deployment without an ops
- * mailbox is a legitimate configuration, not a fault to log on every sweep.
+ * Never throws and never blocks the job: a mail server being down must not turn a sweep that did
+ * its work into a FAILED run. Silent when PLATFORM_ALERT_EMAIL or platform SMTP is unset, which
+ * is a legitimate configuration.
  */
-async function alertChannelFailures(connections: ChannelAlertConnection[]): Promise<void> {
-  if (connections.length === 0) return;
+async function alertChannelFailures(enterpriseId: string, failed: NewlyFailed[]): Promise<void> {
+  if (failed.length === 0) return;
   const recipients = getPlatformAlertRecipients();
   if (recipients.length === 0 || !isPlatformSmtpConfigured()) return;
 
   try {
-    const mail = buildChannelAlertEmail({ connections });
+    const enterprise = await prisma.enterprise.findUnique({ where: { id: enterpriseId }, select: { name: true } });
+    const mail = buildChannelAlertEmail({
+      connections: failed.map((f): ChannelAlertConnection => ({
+        enterpriseName: enterprise?.name ?? "Unknown enterprise",
+        connectionName: f.name,
+        provider: getProvider(f.provider).displayName,
+        idleDays: getProvider(f.provider).credentialHealth(null)?.idleDays ?? 0,
+        // Redacted again: it can quote a provider message, and email leaves the system entirely.
+        error: f.error ? redactErrorMessage(f.error) : null,
+      })),
+    });
     await sendPlatformMail({
       kind: MAIL_KINDS.CHANNEL_ALERT,
       to: recipients.join(", "),
@@ -65,14 +76,9 @@ async function alertChannelFailures(connections: ChannelAlertConnection[]): Prom
 /**
  * Keep channel-manager credentials alive.
  *
- * This closes the real operational gap from the connection screen: Beds24 refresh tokens
- * die if unused for 30 days, so a connection nobody touches breaks silently and can only be
- * recovered with a fresh invite code from the operator. testConnection() exercises the
- * refresh token, which resets that idle clock — the "health check" and the "keep alive" are
- * genuinely the same operation.
- *
- * Only connections that actually need it are touched (needsKeepAlive fires with days to
- * spare, not on the final day), so this stays cheap even run hourly.
+ * For a vendor whose credentials die when unused (credentialHealth): a connection nobody touches
+ * would otherwise break silently. testConnection() exercises the credential, which resets the
+ * vendor's idle clock. ZimmerStack's key does not lapse, so today there is nothing due.
  */
 export const channelKeepAliveJob: Job = {
   name: "channel-keepalive",
@@ -94,7 +100,7 @@ export const channelKeepAliveJob: Job = {
     // Alerting on "is currently failing" instead would re-send every sweep for as long as
     // the fault lasts, which is how an alert mailbox becomes one nobody reads. A
     // connection that was already ERROR is a known problem and stays silent.
-    const newlyFailed: { id: string; name: string; provider: string; error: string | null }[] = [];
+    const newlyFailed: NewlyFailed[] = [];
 
     for (const c of due) {
       // testConnection records its own outcome on the connection and never throws — a
@@ -105,34 +111,12 @@ export const channelKeepAliveJob: Job = {
       } else {
         failures.push(c.name);
         if (c.status === CONNECTION_STATUS.CONNECTED) {
-          newlyFailed.push({
-            id: c.id,
-            name: c.name,
-            provider: c.provider,
-            // Redacted again on the way out: lastError is short and operator-readable, but
-            // it can quote a provider message, and email leaves the system entirely.
-            error: result.lastError ? redactErrorMessage(result.lastError) : null,
-          });
+          newlyFailed.push({ name: c.name, provider: c.provider, error: result.lastError });
         }
       }
     }
 
-    if (newlyFailed.length > 0) {
-      for (const f of newlyFailed) await notifyChannelConnectionFailed({ enterpriseId, connectionId: f.id, connectionName: f.name });
-      const enterprise = await prisma.enterprise.findUnique({
-        where: { id: enterpriseId },
-        select: { name: true },
-      });
-      await alertChannelFailures(
-        newlyFailed.map((f) => ({
-          enterpriseName: enterprise?.name ?? "Unknown enterprise",
-          connectionName: f.name,
-          provider: getProvider(f.provider).displayName,
-          idleDays: getProvider(f.provider).credentialHealth(null)?.idleDays ?? 0,
-          error: f.error,
-        }))
-      );
-    }
+    await alertChannelFailures(enterpriseId, newlyFailed);
 
     return {
       itemsProcessed: refreshed,
@@ -228,7 +212,7 @@ export const channelPushCheckJob: Job = {
  * The safety net behind the webhook, not a replacement for it. A webhook that is never
  * delivered leaves no trace anywhere — and a missed booking is a guest arriving to a room
  * nobody knows about. That failure must not depend on a single delivery succeeding, so it
- * is swept for as well. Beds24 itself endorses using both.
+ * is swept for as well.
  *
  * Cheap to run often: ingestion is idempotent on the channel's booking id, so re-reading an
  * overlapping window costs a few no-op updates rather than duplicates.
@@ -238,6 +222,10 @@ export const channelBookingPollJob: Job = {
   description: "Fetch recent bookings from the channel manager (fallback for missed webhooks)",
   run: async (enterpriseId) => {
     const results = await pollAllConnections(enterpriseId);
+    await alertChannelFailures(
+      enterpriseId,
+      results.flatMap((r) => (r.newlyFailing ? [{ name: r.connectionName, provider: r.provider, error: r.newlyFailing.error }] : []))
+    );
 
     // A booking the poll picked up (one a webhook missed) changes what is left to sell —
     // publish those properties now rather than at the next ARI sweep. Awaited, sequentially,

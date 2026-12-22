@@ -119,7 +119,7 @@ describe("pushing to it", () => {
 
   it("a vendor with one price per night gets no per-guest or per-room detail", async () => {
     const h = await hotel(FAKE_PUSH);
-    await prisma.channelConnection.update({ where: { id: h.connection.id }, data: { provider: "BEDS24" } });
+    await prisma.channelConnection.update({ where: { id: h.connection.id }, data: { provider: "TOKENCM" } });
     const [type] = (await computeChannelAvailability({ enterpriseId, linkId: h.link.id, from: day(1), to: day(2) })).roomTypes;
     expect(type).not.toHaveProperty("units");
     expect(type.nights[0]).toEqual({ date: iso(1), available: 3, closed: false, prices: { "r-bar": 100 } });
@@ -156,7 +156,7 @@ describe("receiving from it", () => {
       ),
       await post(signedWebhook, FAKE_PUSH, body, "hook-secret", Date.now() - 3_600_000),
       await post(signedWebhook, "NOPE", body, "hook-secret"),
-      await post(signedWebhook, "BEDS24", body, "hook-secret"),
+      await post(signedWebhook, "TOKENCM", body, "hook-secret"),
       await post(signedWebhook, FAKE_PUSH, { ...body, property: "nobody" }, "hook-secret"),
     ];
     for (const r of responses) expect([r.status, await r.json()]).toEqual([404, { error: "Not found" }]);
@@ -239,7 +239,7 @@ describe("being read by it", () => {
     const h = await hotel(FAKE_PULL);
     expect((await read(h, {}, "wrong")).status).toBe(404);
     expect((await read(h, {}, "hook-secret", FAKE_PUSH)).status).toBe(404);
-    expect((await read(h, {}, "hook-secret", "BEDS24")).status).toBe(404);
+    expect((await read(h, {}, "hook-secret", "TOKENCM")).status).toBe(404);
     expect((await read(h, { to: iso(1) })).status).toBe(400);
 
     await prisma.channelPropertyLink.update({ where: { id: h.link.id }, data: { syncEnabled: false } });

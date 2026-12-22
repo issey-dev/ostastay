@@ -5,7 +5,7 @@ import type { ChannelProvider } from "@/lib/channels/provider";
 import { ChannelApiError, ChannelAuthError } from "@/lib/channels/core/errors";
 import { redactErrorMessage, redactForLog, redactHeaders } from "@/lib/channels/redact";
 
-// A deliberately awkward channel manager that exists only in tests: as unlike Beds24 as the
+// A deliberately awkward channel manager that exists only in tests: as unlike TokenCM as the
 // interface allows (CHANNEL_PROVIDERS_PLAN.md, principle 5). If the engine works with both, the
 // next real vendor will plug in. Two variants, since a vendor either takes pushes or reads us:
 //   FAKEPUSH  API key, pushes confirmed later, rates per room type and per guest count

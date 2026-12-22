@@ -5,8 +5,7 @@ import { getPropertySettings } from "@/lib/property-settings"
 import { resolveChargeCode } from "@/lib/posting/resolve-charge-code"
 import { registerOverview } from "@/lib/green-tax-registry"
 import { JOBS } from "@/lib/jobs"
-import { BLOCKED_BY_LICENCE, isProviderLicensed } from "@/lib/channels/licence"
-import { getProvider } from "@/lib/channels/providers/registry"
+import { connectedPropertyIds } from "@/lib/channels/status"
 import { resolveBusinessDate } from "@/lib/business-date"
 import { minutesPastAuditTime, propertyLocalNow } from "@/lib/night-audit/scheduled"
 import { isTenantSmtpConfigured } from "@/lib/mailer"
@@ -37,12 +36,11 @@ export type OverviewBanner = {
   actionLabel?: string
 }
 
-export type ChannelStatus = "ACTIVE" | "INACTIVE" | "ERROR" | "NOT_CONNECTED"
-
 export type ChannelStatusRow = {
   propertyId: string
   propertyName: string
-  status: ChannelStatus
+  /** All a hotel is told: Uppsolut runs the connection (DECISIONS.md, 2026-12-22). */
+  connected: boolean
   href: string
 }
 
@@ -61,6 +59,7 @@ export async function loadHubOverview(ctx: AuthContext, slug: string): Promise<H
   const canIntegrations = hasPermission(ctx, "INTEGRATIONS", "view")
   const canGreenTax = hasPermission(ctx, "GREEN_TAX", "view")
   const banners: OverviewBanner[] = []
+  const connected = canIntegrations ? await connectedPropertyIds(properties.map((p) => p.id)) : new Set<string>()
   const channels: ChannelStatusRow[] = []
 
   for (const p of properties) {
@@ -117,46 +116,36 @@ export async function loadHubOverview(ctx: AuthContext, slug: string): Promise<H
     }
 
     if (canIntegrations) {
-      const [connection, overbookings, website, keys] = await Promise.all([
-        prisma.channelConnection.findUnique({
-          where: { propertyId: p.id },
-          select: { provider: true, status: true, lastError: true, lastTokenRefreshAt: true, propertyLinks: { select: { syncEnabled: true } } },
+      channels.push({ propertyId: p.id, propertyName: p.name, connected: connected.has(p.id), href: `${base}/channel-manager` })
+      const [overbooked, website, keys] = await Promise.all([
+        // A stay still to come that the hotel has no room for. The desk has to move or refuse a
+        // guest, so the hotel sees this even though Uppsolut runs the connection. It goes once
+        // Uppsolut has acknowledged it, or the stay is over.
+        prisma.channelInboundBooking.findMany({
+          where: {
+            connection: { propertyId: p.id },
+            isOverbooking: true,
+            acknowledgedAt: null,
+            OR: [{ departure: null }, { departure: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) } }],
+          },
+          select: { externalBookingId: true, reservation: { select: { confirmationNo: true } } },
+          orderBy: { arrival: "asc" },
         }),
-        prisma.channelInboundBooking.count({ where: { connection: { propertyId: p.id }, isOverbooking: true, acknowledgedAt: null } }),
         prisma.websitePropertySettings.findUnique({ where: { propertyId: p.id }, select: { bookingEnabled: true, ratePlanId: true } }),
         prisma.websiteApiKey.count({ where: { enterpriseId: ctx.enterpriseId, status: "ACTIVE", OR: [{ propertyId: p.id }, { propertyId: null }] } }),
       ])
-
-      const status: ChannelStatus = !connection
-        ? "NOT_CONNECTED"
-        : connection.status === "ERROR"
-          ? "ERROR"
-          : connection.propertyLinks.some((l) => l.syncEnabled)
-            ? "ACTIVE"
-            : "INACTIVE"
-      channels.push({ propertyId: p.id, propertyName: p.name, status, href: `${base}/channel-manager` })
-
-      if (connection && !(await isProviderLicensed(ctx.enterpriseId, connection.provider))) {
-        add({ id: `${p.id}:channel-licence`, severity: "critical", title: "Channel manager is paused", detail: `${BLOCKED_BY_LICENCE}. Rooms and prices are no longer sent, so channels may sell rooms you no longer have. Contact Uppsolut.`, path: "channel-manager", actionLabel: "See the connection" })
-      }
-      if (status === "ERROR") {
-        add({ id: `${p.id}:channel-error`, severity: "critical", title: "Channel manager connection is failing", detail: connection?.lastError ?? "The last exchange with the channel manager failed.", path: "channel-manager", actionLabel: "Check the connection" })
-      }
-      // The keep-alive job refreshes the credential weekly; a week from the vendor's idle
-      // limit means it has not been running — the "Check" button refreshes it by hand.
-      const daysLeft = connection && status !== "ERROR" ? (getProvider(connection.provider).credentialHealth(connection.lastTokenRefreshAt)?.expiresInDays ?? null) : null
-      if (daysLeft !== null && daysLeft <= 7) {
-        add({
-          id: `${p.id}:channel-token`,
-          severity: daysLeft <= 0 ? "critical" : "warning",
-          title: daysLeft <= 0 ? "Channel manager credential has lapsed" : `Channel manager credential lapses in ${daysLeft} day${daysLeft === 1 ? "" : "s"}`,
-          detail: "It has not been refreshed recently. Run a check on the connection to refresh it; if that fails, re-authorize it with a new invite code.",
-          path: "channel-manager",
-          actionLabel: "Check the connection",
+      if (overbooked.length > 0) {
+        const names = overbooked.slice(0, 5).map((b) => b.reservation?.confirmationNo ?? b.externalBookingId)
+        const more = overbooked.length - names.length
+        banners.push({
+          id: `${p.id}:overbookings`,
+          scope: p.name,
+          severity: "critical",
+          title: `${overbooked.length} channel overbooking${overbooked.length === 1 ? "" : "s"} to resolve`,
+          detail: `No room was free for ${names.join(", ")}${more > 0 ? ` and ${more} more` : ""}. Find each guest a room before arrival, then tell Uppsolut.`,
+          href: `/e/${slug}/dashboard/reservations`,
+          actionLabel: "Open Reservations",
         })
-      }
-      if (overbookings > 0) {
-        add({ id: `${p.id}:overbookings`, severity: "critical", title: `${overbookings} channel overbooking${overbookings === 1 ? "" : "s"} to resolve`, detail: "Bookings from the channels exceeded availability and have not been acknowledged.", path: "channel-manager/bookings", actionLabel: "Review bookings" })
       }
       if (keys > 0 && website && website.bookingEnabled && !website.ratePlanId) {
         add({ id: `${p.id}:website-rate-plan`, severity: "warning", title: "The website cannot take bookings", detail: "Online booking is on, but no rate plan is chosen for the website to sell.", path: "online-booking", actionLabel: "Choose a rate plan" })
@@ -242,9 +231,10 @@ export async function loadHubOverview(ctx: AuthContext, slug: string): Promise<H
     }
 
     // Background jobs only when something critical failed: the latest run of a job ended
-    // in FAILED. A job that simply has not run yet is not a failure.
+    // in FAILED. A job that simply has not run yet is not a failure. The channel manager's jobs
+    // are Uppsolut's to look after (Osta > Monitoring).
     if (hasPermission(ctx, "INTEGRATIONS", "view")) {
-      for (const job of JOBS) {
+      for (const job of JOBS.filter((j) => !j.name.startsWith("channel-"))) {
         const last = await prisma.jobRun.findFirst({
           where: { enterpriseId: ctx.enterpriseId, jobName: job.name },
           orderBy: { startedAt: "desc" },

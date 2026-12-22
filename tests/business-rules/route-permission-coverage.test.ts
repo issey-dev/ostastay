@@ -19,9 +19,7 @@ const GATES = [
   "requireEnterpriseHub",
   "requirePropertySetup",
   "greenTaxContext", // src/app/api/hub/green-tax/_shared.ts
-  "authorizeConnection", // src/lib/channels/hub-access.ts
-  "authorizeLink",
-  "authorizePropertyParam",
+  "requireChannelAdmin", // src/lib/channels/osta-access.ts
   "opsGate", // src/lib/transport/http.ts
   "configGate",
   "catalogueGate",

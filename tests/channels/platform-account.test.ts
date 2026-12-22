@@ -23,14 +23,10 @@ const { BLOCKED_BY_LICENCE } = await import("@/lib/channels/licence");
 const accounts = await import("@/app/api/osta/channels/accounts/route");
 const hotels = await import("@/app/api/osta/channels/accounts/hotels/route");
 const ostaConnections = await import("@/app/api/osta/channels/connections/route");
-const ostaConnection = await import("@/app/api/osta/channels/connections/[id]/route");
-const ostaWebhook = await import("@/app/api/osta/channels/connections/[id]/webhook/route");
-const hubConnections = await import("@/app/api/hub/connections/route");
-const hubConnection = await import("@/app/api/hub/connections/[id]/route");
-const hubWebhook = await import("@/app/api/hub/connections/[id]/webhook/route");
-const hubLink = await import("@/app/api/hub/property-links/[id]/route");
-const catalog = await import("@/app/api/hub/property-links/[id]/catalog/route");
-const goLive = await import("@/app/api/hub/property-links/[id]/go-live/route");
+const linkRoute = await import("@/app/api/osta/channels/links/[id]/route");
+const bookings = await import("@/app/api/osta/channels/bookings/route");
+const catalog = await import("@/app/api/osta/channels/links/[id]/catalog/route");
+const goLive = await import("@/app/api/osta/channels/links/[id]/go-live/route");
 const signedWebhook = await import("@/app/api/channels/webhook/p/[providerId]/route");
 
 // Uppsolut's own account at a channel manager: who may set it up and use it, and that one
@@ -90,7 +86,7 @@ function newHotel(currency = "USD") {
 const connect = (propertyId: string, externalPropertyId: string) =>
   ostaConnections.POST(send({ provider: P, propertyId, externalPropertyId, name: `ZS ${externalPropertyId}` }));
 
-/** A customer connected and fully mapped, with prices. Leaves the customer signed in. */
+/** A customer connected and fully mapped, with prices. Leaves Osta signed in. */
 async function connected() {
   const c = await customer();
   const hotel = newHotel();
@@ -99,11 +95,10 @@ async function connected() {
   expect(res.status, await res.clone().text()).toBe(201);
   const connection = await prisma.channelConnection.findUniqueOrThrow({ where: { propertyId: c.property.id } });
   const link = await prisma.channelPropertyLink.findUniqueOrThrow({ where: { propertyId: c.property.id } });
-  await as(c.userId);
   const type = await prisma.roomType.create({ data: { propertyId: c.property.id, name: "Deluxe", code: "DLX", baseOccupancy: 2, maxOccupancy: 2 } });
   await prisma.room.create({ data: { propertyId: c.property.id, roomTypeId: type.id, roomNumber: "1", status: "CLEAN" } });
   const plan = await prisma.ratePlan.create({ data: { propertyId: c.property.id, code: "BAR", name: "BAR" } });
-  const patch = (body: unknown) => hubLink.PATCH(send(body), id(link.id));
+  const patch = (body: unknown) => linkRoute.PATCH(send(body), id(link.id));
   expect((await patch({ roomTypeId: type.id, externalRoomId: "412" })).status).toBe(200);
   expect((await patch({ ratePlanId: plan.id, roomTypeId: type.id, externalRateId: "901" })).status).toBe(200);
   return { ...c, hotel, connection, link, type, plan, patch };
@@ -159,7 +154,7 @@ describe("the account itself", () => {
   });
 
   it("exists only for a channel manager that runs on one", async () => {
-    expect((await accounts.PATCH(send({ provider: "BEDS24", inviteCode: "x" }))).status).toBe(403);
+    expect((await accounts.PATCH(send({ provider: "TOKENCM", inviteCode: "x" }))).status).toBe(403);
   });
 
   it("refuses a new key that cannot reach a hotel already connected", async () => {
@@ -183,17 +178,9 @@ describe("connecting a hotel", () => {
     expect((await res.json()).error).toBe(BLOCKED_BY_LICENCE);
   });
 
-  it("cannot be done by the customer, add-on or not", async () => {
-    const c = await customer();
-    await as(c.userId);
-    const res = await hubConnections.POST(send({ provider: P, propertyId: c.property.id, externalPropertyId: newHotel(), name: "Mine", apiKey: "zsk_test_mine" }));
-    expect(res.status).toBe(403);
-    expect(await prisma.channelConnection.count({ where: { propertyId: c.property.id } })).toBe(0);
-  });
-
   it("takes a hotel of the account once, and only in the property's currency", async () => {
     const h = await connected();
-    expect(h.connection).toMatchObject({ managedBy: "OSTA", credentials: null });
+    expect(h.connection).toMatchObject({ credentials: null });
     expect(h.connection.accountId).toBeTruthy();
     const other = await customer();
     await as(ostaUser);
@@ -210,30 +197,6 @@ describe("connecting a hotel", () => {
     const hotel = newHotel();
     const statuses = (await Promise.all([connect(a.property.id, hotel), connect(b.property.id, hotel)])).map((r) => r.status);
     expect(statuses.sort()).toEqual([201, 403]);
-  });
-
-  it("lets Osta correct the hotel, but not to one already used", async () => {
-    const [a, b] = [await connected(), await connected()];
-    await as(ostaUser);
-    const change = (externalPropertyId: string) => ostaConnection.PATCH(send({ externalPropertyId }), id(b.connection.id));
-    expect((await change(a.hotel)).status).toBe(403);
-    expect((await change(newHotel())).status).toBe(200);
-  });
-
-  it("leaves the customer nothing of the account to change", async () => {
-    const [mine, theirs] = [await connected(), await connected()];
-    await as(mine.userId);
-    const patch = (body: unknown) => hubConnection.PATCH(send(body), id(mine.connection.id));
-    expect((await patch({ externalPropertyId: theirs.hotel })).status).toBe(403);
-    expect((await patch({ externalPropertyId: newHotel() })).status).toBe(403);
-    expect((await patch({ apiKey: "zsk_test_mine", inviteCode: "x" })).status).toBeGreaterThanOrEqual(400);
-    expect((await hubWebhook.POST(send({}), id(mine.connection.id))).status).toBe(403);
-    expect((await hubConnection.DELETE(send({}), id(mine.connection.id))).status).toBe(403);
-    await as(ostaUser);
-    expect((await ostaWebhook.POST(send({}), id(mine.connection.id))).status).toBe(403);
-    const after = await prisma.channelConnection.findUniqueOrThrow({ where: { id: mine.connection.id }, include: { propertyLinks: true } });
-    expect(after).toMatchObject({ credentials: null, webhookTokenHash: null });
-    expect(after.propertyLinks[0].externalPropertyId).toBe(mine.hotel);
   });
 });
 
@@ -254,11 +217,16 @@ describe("the add-on switched off", () => {
 
     const raw = JSON.stringify({
       id: "evt_1", type: "channel.booking.created", sequence: 1, property: { id: Number(h.hotel) },
-      data: { booking: { id: 1, version: 1, status: "CONFIRMED", rooms: [{ roomTypeId: 412, ratePlanId: 901, checkIn: "2027-03-01", checkOut: "2027-03-02" }] } },
+      data: { booking: { id: 1, version: 1, status: "CONFIRMED", guest: { fullName: "Guest Surname" }, rooms: [{ roomTypeId: 412, ratePlanId: 901, checkIn: "2027-03-01", checkOut: "2027-03-02" }] } },
     });
     const res = await signedWebhook.POST(new Request("http://localhost/x", { method: "POST", body: raw, headers: signStandardWebhook(raw, SECRET) }), { params: Promise.resolve({ providerId: P }) });
     expect(res.status).toBe(200);
     expect(await prisma.channelInboundBooking.count({ where: { connectionId: h.connection.id } })).toBe(1);
+
+    // Osta sees the booking, never whose it is.
+    const listed = await (await bookings.GET(new Request(`http://localhost/x?connectionId=${h.connection.id}`))).text();
+    expect(listed).toContain("2027-03-0");
+    expect(listed).not.toContain("Surname");
 
     await setAddon(h.enterpriseId, true);
     expect((await pollConnection(h.connection.id)).reason).not.toBe(BLOCKED_BY_LICENCE);
@@ -270,8 +238,6 @@ describe("mapping and going live", () => {
     const h = await connected();
     const res = await catalog.GET(new Request("http://localhost/x"), id(h.link.id));
     expect((await res.json()).catalog).toMatchObject({ roomTypes: [{ id: "412" }], ratePlans: [{ id: "901", roomTypeId: "412" }] });
-    await as((await customer()).userId);
-    expect((await catalog.GET(new Request("http://localhost/x"), id(h.link.id))).status).toBeGreaterThanOrEqual(403);
   });
 
   it("forgets a room type's rates when it is matched to another room", async () => {

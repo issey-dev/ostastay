@@ -29,7 +29,7 @@ export function ostaAlertFor(item: InboxItem, now: Date): Pick<NotifyInput, "typ
         type: "OSTA_CHANNEL_FAILING",
         title: "A channel connection is failing",
         body: `${item.enterpriseName}: ${item.propertyName}`,
-        url: "/osta/channel-manager",
+        url: `/osta/channel-manager/${item.connectionId}`,
         entityType: "ChannelConnection",
         entityId: item.connectionId,
         // Still failing tomorrow is worth hearing again; every few minutes is not.

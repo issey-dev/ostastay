@@ -95,7 +95,7 @@ function isEmpty(v: unknown): boolean {
  * Return a deep copy of `value` with all card data removed, plus whether any was present.
  *
  * `cardSupplied` is true only when a card key carried a non-empty value or a card number was
- * found in text — an empty `stripeToken: null` on every Beds24 booking does not count.
+ * found in text — an empty `stripeToken: null` on every booking does not count.
  */
 export function stripCardData<T>(value: T): { value: T; cardSupplied: boolean } {
   let cardSupplied = false;

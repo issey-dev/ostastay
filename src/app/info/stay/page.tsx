@@ -69,8 +69,8 @@ const STAGES = [
     k: "Distribution",
     title: "One inventory, every channel.",
     body:
-      "The Hub pushes availability and rates to the channel manager and pulls bookings back, with a webhook and a polling fallback so a missed delivery never becomes a guest arriving to a room nobody knew about. Every exchange is logged.",
-    chips: ["Channel Manager", "Mapping", "Inbound Bookings", "Exchange Log"],
+      "We connect your booking sites and run the channel manager for you. Availability and rates go out, bookings come back, with a webhook and a polling fallback so a missed delivery never becomes a guest arriving to a room nobody knew about. Every exchange is logged.",
+    chips: ["Channel Manager", "Booking sites", "Stop sale", "Overbooking alerts"],
   },
 ] as const
 

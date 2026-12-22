@@ -10,7 +10,7 @@ const { prisma } = await import("@/lib/db");
 const { computeChannelAvailability } = await import("@/lib/channels/sync");
 const { perNightTypeAvailability, formatLocalDay } = await import("@/lib/availability");
 const { ingestBooking } = await import("@/lib/channels/inbound/ingest");
-const { parseBeds24Booking, isCancelledStatus } = await import("@/lib/channels/providers/beds24/parse");
+const { parseTokenCmBooking, isCancelledStatus } = await import("../channels/token-vendor/parse");
 const { connectProperty, makeChannelProperty } = await import("../helpers/channel");
 
 // Channel Providers plan, Phase 0 gap 1: a channel booking received but not yet converted
@@ -56,7 +56,7 @@ describe("Channel availability: pending (unconverted) inbound bookings", () => {
       enterpriseId,
       connectionId,
       source: "WEBHOOK",
-      parse: parseBeds24Booking,
+      parse: parseTokenCmBooking,
       isCancelled: isCancelledStatus,
       raw: { id, roomId: 101, arrival: ymd(arrival), departure: ymd(departure), status, firstName: "P", lastName: "Guest" },
     });

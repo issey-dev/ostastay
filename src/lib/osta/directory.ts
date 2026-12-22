@@ -1,14 +1,14 @@
 import { prisma } from "@/lib/db"
 import { computeLicenseState, type LicenseState } from "@/lib/license"
-import { CONNECTION_STATUS, MANAGED_BY } from "@/lib/channels/connection"
+import { CONNECTION_STATUS } from "@/lib/channels/connection"
+import { ostaConnectionStatus } from "@/lib/channels/status"
 import { MODULE_LABELS, SERVICE_ADDON_LABELS, type Module, type ServiceAddon } from "@/lib/modules"
 
 // One row per customer enterprise for the Osta Enterprises directory: licence, money,
 // properties, add-ons and channel health side by side, so the list answers "who needs
 // what" without opening each enterprise. Dates go out as ISO strings (client table).
 
-// FAILING is only said of a connection Uppsolut runs; an enterprise's own Beds24 account is
-// OK (running) or DOWN (not running), nothing more (owner, 2026-11-07; DECISIONS.md).
+// DOWN: at least one connection is not connected, and none is failing.
 export type ChannelHealth = "NONE" | "OK" | "FAILING" | "DOWN"
 
 export type DirectoryRow = {
@@ -51,7 +51,7 @@ export async function getEnterpriseDirectory(now: Date = new Date()): Promise<Di
       license: true,
       properties: { select: { id: true, name: true, code: true, status: true }, orderBy: { name: "asc" } },
       addonAccess: { where: { enabled: true }, select: { module: true } },
-      channelConnections: { select: { status: true, managedBy: true } },
+      channelConnections: { select: { status: true, provider: true } },
       licenseInvoices: {
         select: { invoiceNo: true, status: true, amount: true, discountAmount: true, issuedAt: true, dueAt: true, paidAt: true },
         orderBy: { issuedAt: "desc" },
@@ -69,7 +69,7 @@ export async function getEnterpriseDirectory(now: Date = new Date()): Promise<Di
     const { state, graceEndsAt } = computeLicenseState(e.license, now)
     const unpaid = e.licenseInvoices.filter((i) => i.status === "ISSUED")
     const last = e.licenseInvoices.find((i) => i.status !== "VOID") ?? null
-    const channelFailing = e.channelConnections.filter((c) => c.status === CONNECTION_STATUS.ERROR && c.managedBy === MANAGED_BY.OSTA).length
+    const channelFailing = e.channelConnections.filter((c) => ostaConnectionStatus(c) === CONNECTION_STATUS.ERROR).length
     const channelOk = e.channelConnections.length > 0 && e.channelConnections.every((c) => c.status === CONNECTION_STATUS.CONNECTED)
     const liveProperties = e.properties.filter((p) => p.status === "ACTIVE").length
     return {
