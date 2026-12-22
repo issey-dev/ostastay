@@ -8,8 +8,8 @@ safe auto-cancel vs flag (`inbound/reconcile.ts`, `pendingAction`), reservation-
 `CHANNEL_BOOKING_REVIEW`, desk guide section. **Phase 1 merged** 2026-12-22 (PR 109, no version bump). **Phase 2
 merged** 2026-12-22 (PR 110). **Phase 3 built** on `feat/channel-providers` (2026-12-22, not
 yet merged): see "Phase 3 as built". **Phase 4 built** on the same branch against their documented
-API; the run against the real sandbox still needs a test key: see "Phase 4 as built". Phases 5-6
-not started. All owner questions
+API; the run against the real sandbox still needs a test key: see "Phase 4 as built". **Phase 5
+built** on the same branch: see "Phase 5 as built". Phase 6 not started. All owner questions
 answered 2026-11-23. Written 2026-11-23 against master @ 4200eb68 (v9.10.0).
 
 ## Goal
@@ -287,6 +287,34 @@ Read from https://docs.zimmerstack.com/llms-full.txt on 2026-12-22. Tests:
   price that ZimmerStack accepts and refuses only later does not close its night; it is reported on
   the push.
 
+### Phase 5 as built
+
+Tests: `tests/channels/platform-account.test.ts`. Screens checked in a browser against a stand-in for
+ZimmerStack's API, not the real one.
+
+- **What a vendor declares** (`ProviderInfo`): `addonModule` (the add-on it needs) and
+  `platformAccountOnly` (runs on Uppsolut's account, never connected by a customer). Nothing outside
+  its folder names ZimmerStack, except the add-on key in `src/lib/modules.ts`.
+- **Licence** (`licence.ts`): checked when connecting, pushing, polling, answering a PULL request,
+  reading the catalog and going live. **Webhook bookings are still stored while the add-on is off**
+  (this changes the first plan, which blocked them): the guest has already booked, so dropping the
+  booking would only hide it. The Osta console says "Blocked by licence"; the customer's Hub says
+  "Paused" and that channels keep selling what they last had.
+- **Uppsolut's account** (`accounts.ts`, card on the Osta Channel Manager page): one per vendor. Key
+  and webhook secret are write-only. A new key that cannot reach a hotel already connected is refused.
+- **Connecting:** the hotel is picked from the account's own list. Refused: a hotel another
+  connection uses (checked under a row lock on the account) and a hotel in another currency than the
+  property.
+- **The customer's Hub** cannot change the hotel id, re-authorize, make a webhook URL or disconnect a
+  connection on Uppsolut's account. The hotel id matters most: Uppsolut's key opens every customer's.
+- **Mapping:** rooms and rates are picked from `fetchCatalog()`; ids can be typed if it fails. Matching
+  a room type to another room forgets its rate matches, which belonged to the first room.
+- **Go-live** (`go-live.ts`, card on Mapping > Sharing): their checks, "Send a year of prices"
+  (stored there, not published), "Go live" (switches on, turns sharing on, sends everything). The
+  Share switch is refused until then.
+- **Left out:** adding a hotel with `POST /properties`. It starts a monthly charge and their partner
+  portal has the same form. The `channel.sync.*` / `channel.drift.*` alerts are still not shown.
+
 ### Engine changes
 
 - **Push:** `push()` returns an outcome. DEFERRED results write a `ChannelPushBatch`; a new
@@ -311,8 +339,8 @@ Read from https://docs.zimmerstack.com/llms-full.txt on 2026-12-22. Tests:
 - **Licensing (owner, 2026-11-23):** a provider may declare `addonModule` (ZimmerStack:
   `"CHANNEL_ZIMMERSTACK"`). When set, the enterprise needs that `EnterpriseAddonAccess` row
   enabled (Osta switches it, same as Spa/Excursions/Transportation). Checked in ONE helper,
-  `assertProviderLicensed(enterpriseId, provider)`, called at connect, push, poll and webhook
-  ingest; the provider is hidden from pickers without it. Add-on off = connection kept but
+  `assertProviderLicensed(enterpriseId, provider)`, called at connect, push and poll (not
+  webhook ingest, see "Phase 5 as built"); the provider is hidden from pickers without it. Add-on off = connection kept but
   paused and shown as "blocked by licence". `assertChannelCapacity` caps still apply. A third
   vendor that is sold separately just declares its own `addonModule`.
 
@@ -329,7 +357,7 @@ pull request (`feat/channel-providers`), merged once the whole setup is finished
 | **2. Widen the interface + schema (built)** | Capabilities, `connect`/`getAuthHeader`, `PushOutcome`, `credentials` blob, `ChannelProviderAccount`, `ChannelPushBatch`, per-room-type rate maps, inbound `kind`/`version`; Beds24 adapted to it | Beds24 sandbox/fixture tests pass; data migration keeps existing connections working |
 | **3. Provider contract test suite + fake vendor + boundary test (built)** | (a) One suite run against every registered provider with fixtures: payload never sends unpriced nights as 0, closed nights close, excluded room types absent, parse round-trips, cancellation words, webhook verify rejects tampered/old bodies, credentials never in logs, card fields never survive `parseBooking` or `rawPayload`. (b) `tests/channels/fake-provider.ts`: the awkward fake (principle 5), registered only in tests, run through push, poll, webhook, ack and PULL paths end to end. (c) Boundary test (principle 4; built in Phase 1, `tests/business-rules/channel-provider-boundary.test.ts`). Engine gains the generic pieces the fake needs: ack after store, PULL ARI endpoint `/api/channels/ari/p/[providerId]`, per-unit and per-occupancy plan shapes | Beds24 and the fake both pass; boundary test green; suite is the gate for ZimmerStack |
 | **4. ZimmerStack provider (built; sandbox run waits for a test key)** | Client (Bearer key, `X-ZS-Property`, idempotency keys, pacing, `RateLimit` headers), payloads for availability/rates/restrictions with ranges + 1,000-update cap, batch check, catalog, OTA + direct webhooks (Standard Webhooks HMAC, 5-min window, dedupe on id, version order), poll fallback, `toConnectionError` for its error codes (`RATE_OUT_OF_BAND`, `SCOPE_MISSING`, ...) | Contract suite passes; end-to-end in ZimmerStack sandbox incl. simulated outage/throttle and a website booking arriving between two pushes |
-| **5. Setup UI + partner account** | ZimmerStack add-on switch in the Osta console licence screen (next to Spa/Excursions); provider picker in the Osta console Connect (ZimmerStack shown only when the add-on is on); Osta console screen for the ZimmerStack company key and webhook secret; optional "add hotel to ZimmerStack" via `POST /properties`; go-live readiness check shown in Hub | A property can be connected to ZimmerStack from the UI without touching the DB |
+| **5. Setup UI + partner account (built)** | ZimmerStack add-on switch in the Osta console licence screen (next to Spa/Excursions); provider picker in the Osta console Connect (ZimmerStack shown only when the add-on is on); Osta console screen for the ZimmerStack company key and webhook secret; optional "add hotel to ZimmerStack" via `POST /properties`; go-live readiness check shown in Hub | A property can be connected to ZimmerStack from the UI without touching the DB |
 | **6. Pilot** | The current test customer (or a sandbox clone of their setup) runs on ZimmerStack; daily cross-check of OTA extranets for 2 weeks | No missed or double bookings; refused values visible in Logs |
 
 ## Removing a vendor

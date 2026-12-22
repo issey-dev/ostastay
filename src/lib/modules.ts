@@ -268,12 +268,17 @@ export const MODULE_ACTION_MEANINGS: Record<Module, Record<Action, string>> = {
 // what a tenant sees or configures — their own SMTP under Controls always wins; this
 // only decides whether there is a fallback when they have not set one up. Every message
 // sent this way is recorded in EmailLog, which is what the billing figure comes from.
-export const SERVICE_ADDONS = ["PLATFORM_EMAIL"] as const;
+//
+// CHANNEL_ZIMMERSTACK (2026-11-23, owner): the enterprise's properties may be connected to
+// ZimmerStack on Uppsolut's own account. A channel manager names its add-on in its ProviderInfo
+// (src/lib/channels/providers); what being off means is in src/lib/channels/licence.ts.
+export const SERVICE_ADDONS = ["PLATFORM_EMAIL", "CHANNEL_ZIMMERSTACK"] as const;
 
 export type ServiceAddon = (typeof SERVICE_ADDONS)[number];
 
 export const SERVICE_ADDON_LABELS: Record<ServiceAddon, string> = {
   PLATFORM_EMAIL: "Uppsolut Mail Service",
+  CHANNEL_ZIMMERSTACK: "ZimmerStack channel manager",
 };
 
 /**

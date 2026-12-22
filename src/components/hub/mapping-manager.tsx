@@ -14,6 +14,8 @@ import { toast } from "@/lib/toast"
 import { getProviderInfo } from "@/lib/channels/providers/info"
 import { RoomTypeTab, type RoomTypeMap } from "@/components/hub/mapping/room-type-tab"
 import { RatePlanTab, type RatePlanMap } from "@/components/hub/mapping/rate-plan-tab"
+import { GoLiveCard } from "@/components/hub/mapping/go-live-card"
+import { formatDateTime } from "@/components/hub/connection-shared"
 import { InventoryTab } from "@/components/hub/mapping/inventory-tab"
 import { DefaultsTab } from "@/components/hub/mapping/defaults-tab"
 
@@ -33,6 +35,11 @@ import { DefaultsTab } from "@/components/hub/mapping/defaults-tab"
 // Vendor wording (what a rate id is, what the ids are called) comes from the connection's
 // own provider through getProviderInfo(), so this screen does not change per vendor.
 
+type Catalog = {
+  roomTypes: { id: string; name: string }[]
+  ratePlans: { id: string; name: string; roomTypeId: string | null }[]
+}
+
 type PropertyLink = {
   id: string
   connectionId: string
@@ -46,12 +53,18 @@ type PropertyLink = {
   ratePlans: RatePlanMap[]
   unmappedRoomTypeCount: number
   ready: boolean
+  rateMapping: "PER_PLAN" | "PER_PLAN_AND_ROOM_TYPE"
+  hasCatalog: boolean
+  hasGoLive: boolean
+  lastPush: { state: string; sentAt: string; refusedSummary: string | null } | null
 }
 
 export function MappingManager({ propertyId, canManage }: { propertyId: string; canManage: boolean }) {
   const [link, setLink] = useState<PropertyLink | null>(null)
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
+  const [catalog, setCatalog] = useState<Catalog | null>(null)
+  const [catalogError, setCatalogError] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState("sharing")
 
   const load = useCallback(async () => {
@@ -71,6 +84,23 @@ export function MappingManager({ propertyId, canManage }: { propertyId: string; 
   useEffect(() => {
     void load()
   }, [load])
+
+  // Its rooms and rates, to pick from. Without the list the ids can still be typed.
+  const catalogLinkId = link?.hasCatalog ? link.id : null
+  useEffect(() => {
+    if (!catalogLinkId) return
+    let current = true
+    void (async () => {
+      const res = await fetch(`/api/hub/property-links/${catalogLinkId}/catalog`).catch(() => null)
+      const data = await res?.json().catch(() => ({}))
+      if (!current) return
+      setCatalog(res?.ok ? (data.catalog ?? null) : null)
+      setCatalogError(res?.ok ? null : (data?.error ?? "Could not reach the channel manager"))
+    })()
+    return () => {
+      current = false
+    }
+  }, [catalogLinkId])
 
   const patchLink = async (linkId: string, payload: Record<string, unknown>, successMessage?: string) => {
     const res = await fetch(`/api/hub/property-links/${linkId}`, {
@@ -100,6 +130,13 @@ export function MappingManager({ propertyId, canManage }: { propertyId: string; 
       />
     )
   }
+
+  const providerName = getProviderInfo(link.provider).displayName
+  const catalogNote = catalogError && (
+    <p className="mb-3 text-sm text-destructive">
+      The list of rooms and rates could not be read from {providerName}: {catalogError}. You can type the ids instead.
+    </p>
+  )
 
   return (
     <div className="space-y-4">
@@ -164,19 +201,43 @@ export function MappingManager({ propertyId, canManage }: { propertyId: string; 
                 </p>
               </CardContent>
             )}
+            {link.lastPush && link.lastPush.state !== "LANDED" && (
+              <CardContent>
+                <p className="rounded-md border border-border bg-muted px-3 py-2 text-sm">
+                  {link.lastPush.state === "PENDING"
+                    ? `${providerName} is still working on what was sent ${formatDateTime(link.lastPush.sentAt)}.`
+                    : `${providerName} did not take everything sent ${formatDateTime(link.lastPush.sentAt)}${link.lastPush.refusedSummary ? `: ${link.lastPush.refusedSummary}` : "."}`}
+                </p>
+              </CardContent>
+            )}
           </Card>
+          {link.hasGoLive && (
+            <GoLiveCard
+              linkId={link.id}
+              propertyName={link.propertyName}
+              providerName={providerName}
+              mappingReady={link.ready}
+              canManage={canManage}
+              onLive={load}
+            />
+          )}
         </TabsContent>
 
         <TabsContent value="room-type">
+          {catalogNote}
           <RoomTypeTab
-            providerName={getProviderInfo(link.provider).displayName}
+            providerName={providerName}
+            catalogRooms={catalog?.roomTypes ?? null}
             roomTypes={link.roomTypes}
             canManage={canManage}
             onPatch={(payload, msg) => patchLink(link.id, payload, msg)}
           />
         </TabsContent>
         <TabsContent value="rate-plan">
+          {catalogNote}
           <RatePlanTab
+            roomTypes={link.rateMapping === "PER_PLAN_AND_ROOM_TYPE" ? link.roomTypes : null}
+            catalogRates={catalog?.ratePlans ?? null}
             provider={getProviderInfo(link.provider)}
             linkId={link.id}
             propertyName={link.propertyName}

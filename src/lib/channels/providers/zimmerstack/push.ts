@@ -88,9 +88,11 @@ type Collected = Sent & { refusedIds: Set<unknown> };
 
 /** One bad value fails its whole request, so a refused request is halved, by room type or rate
  *  plan, until the bad one stands alone: a wrong price must not keep a sold room on sale. */
-async function send(ctx: ProviderContext, path: string, updates: Range[], idOf: (u: never) => unknown, sent: Collected): Promise<void> {
+type PushContext = ProviderContext & { beforeGoLive?: boolean };
+
+async function send(ctx: PushContext, path: string, updates: Range[], idOf: (u: never) => unknown, sent: Collected): Promise<void> {
   try {
-    const data = await call({ apiKey: ctx.auth, propertyId: ctx.externalPropertyId, sink: ctx.sink }, "PUT", path, `ari.push${path.replace("/", ".")}`, { updates });
+    const data = await call({ apiKey: ctx.auth, propertyId: ctx.externalPropertyId, sink: ctx.sink, beforeGoLive: ctx.beforeGoLive }, "PUT", path, `ari.push${path.replace("/", ".")}`, { updates });
     if (typeof data.batchId === "string") sent.batches.push(data.batchId);
     for (const r of Array.isArray(data.rejected) ? data.rejected : []) sent.refused.push(String(obj(r).error ?? "a value was refused"));
   } catch (e) {
@@ -109,12 +111,9 @@ async function send(ctx: ProviderContext, path: string, updates: Range[], idOf: 
 
 const summary = (refused: string[]) => [...new Set(refused)].slice(0, 5).join("; ");
 
-export async function push(payload: unknown, ctx: ProviderContext): Promise<PushOutcome> {
-  const p = payload as ZimmerStackPayload;
-  const sent: Collected = { batches: [], refused: [], refusedIds: new Set() };
+/** Closings, then prices, then openings. */
+async function sendPrices(p: ZimmerStackPayload, ctx: PushContext, sent: Collected): Promise<void> {
   const planOf = (u: RateUpdate | RestrictionUpdate) => u.ratePlanId;
-  // Room counts first: they are what prevents a double booking.
-  for (const c of chunks(p.availability)) await send(ctx, "/availability", c, (u: AvailabilityUpdate) => u.roomTypeId, sent);
   // Closings go on their own: ZimmerStack takes a request that only closes even while it has
   // paused the hotel's other updates.
   for (const c of chunks(p.restrictions.filter((u) => u.stopSell))) await send(ctx, "/restrictions", c, planOf, sent);
@@ -124,6 +123,21 @@ export async function push(payload: unknown, ctx: ProviderContext): Promise<Push
   for (const c of chunks(p.rates)) await send(ctx, "/rates", c, planOf, refusedPrices);
   const openings = p.restrictions.filter((u) => !u.stopSell && !refusedPrices.refusedIds.has(u.ratePlanId));
   for (const c of chunks(openings)) await send(ctx, "/restrictions", c, planOf, sent);
+}
+
+/** For a hotel not live yet: ZimmerStack keeps these until it is. Room counts cannot be sent ahead. */
+export async function sendAhead(payload: unknown, ctx: ProviderContext): Promise<{ refused: string | null }> {
+  const sent: Collected = { batches: [], refused: [], refusedIds: new Set() };
+  await sendPrices(payload as ZimmerStackPayload, { ...ctx, beforeGoLive: true }, sent);
+  return { refused: sent.refused.length > 0 ? summary(sent.refused) : null };
+}
+
+export async function push(payload: unknown, ctx: ProviderContext): Promise<PushOutcome> {
+  const p = payload as ZimmerStackPayload;
+  const sent: Collected = { batches: [], refused: [], refusedIds: new Set() };
+  // Room counts first: they are what prevents a double booking.
+  for (const c of chunks(p.availability)) await send(ctx, "/availability", c, (u: AvailabilityUpdate) => u.roomTypeId, sent);
+  await sendPrices(p, ctx, sent);
 
   if (sent.batches.length > 0) return { state: "PENDING", ref: JSON.stringify({ batches: sent.batches, refused: [...new Set(sent.refused)].slice(0, 5) }) };
   if (sent.refused.length > 0) throw new ZimmerStackError(`ZimmerStack refused everything: ${summary(sent.refused)}`, 422, "NOTHING_ACCEPTED");

@@ -5,7 +5,8 @@ import { logActivity } from "@/lib/activity-log";
 import { listAllConnections, createConnection, MANAGED_BY } from "@/lib/channels/connection";
 import { ChannelAuthError, ChannelApiError } from "@/lib/channels/core/errors";
 import { getProvider, isConnectableProvider } from "@/lib/channels/providers/registry";
-import { readSetupInput } from "@/lib/channels/providers/info";
+import { licensedChannelAddons } from "@/lib/channels/licence";
+import { getProviderInfo, readSetupInput } from "@/lib/channels/providers/info";
 
 // Platform-side channel-manager administration — the Osta console counterpart of
 // /api/hub/connections. Exists for the master-account topology decision
@@ -30,7 +31,7 @@ export async function GET() {
     }
     requirePermission(ctx, "INTEGRATIONS", "view");
 
-    return NextResponse.json({ connections: await listAllConnections() });
+    return NextResponse.json({ connections: await listAllConnections(), channelAddons: [...(await licensedChannelAddons())] });
   } catch (error) {
     const { status, body } = toErrorResponse(error);
     return NextResponse.json(body, { status });
@@ -68,7 +69,7 @@ export async function POST(request: Request) {
     if (!name) {
       return NextResponse.json({ error: "A connection name is required" }, { status: 400 });
     }
-    const input = readSetupInput(provider, body);
+    const input = getProviderInfo(provider).platformAccountOnly ? { ok: true as const, setup: {} } : readSetupInput(provider, body);
     if (!input.ok) {
       return NextResponse.json({ error: input.error }, { status: 400 });
     }

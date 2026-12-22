@@ -68,6 +68,7 @@ export function makeFakeProvider(id: typeof FAKE_PUSH | typeof FAKE_PULL): Chann
       rateMapping: "PER_PLAN_AND_ROOM_TYPE",
       restrictions: ["STOP_SELL"],
       catalog: false,
+      goLive: false,
       webhookAuth: "SIGNATURE",
       directBookings: true,
       syncDirection: pull ? "PULL" : "PUSH",
@@ -86,6 +87,10 @@ export function makeFakeProvider(id: typeof FAKE_PUSH | typeof FAKE_PULL): Chann
     async checkCredentials(creds, sink) {
       await call("GET", "/me", creds.apiKey, undefined, "auth.check", sink);
       return { auth: creds.apiKey };
+    },
+    async listProperties(creds, sink) {
+      const res = obj(await call("GET", "/properties", creds.apiKey, undefined, "properties.read", sink));
+      return (Array.isArray(res.list) ? res.list : []).map((p) => ({ id: String(obj(p).id), name: String(obj(p).name), currency: text(obj(p).cur), sandbox: false }));
     },
     credentialHealth: () => null,
     toConnectionError: (e) => (e instanceof Error ? e.message : "Unknown error"),

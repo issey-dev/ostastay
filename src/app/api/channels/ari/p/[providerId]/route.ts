@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { findSignedConnection } from "@/lib/channels/inbound/signed-request";
+import { BLOCKED_BY_LICENCE, isProviderLicensed } from "@/lib/channels/licence";
 import { getProvider } from "@/lib/channels/providers/registry";
 import { computeChannelAvailability, resolveWindow } from "@/lib/channels/sync";
 
@@ -33,6 +34,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
   if (!(days >= 1)) return NextResponse.json({ error: "The date range is empty" }, { status: 400 });
   // The operator's consent to publish, exactly as for a push.
   if (!link.syncEnabled) return NextResponse.json({ error: "Sharing is off for this property" }, { status: 403 });
+
+  if (!(await isProviderLicensed(connection.enterpriseId, provider.id))) return NextResponse.json({ error: BLOCKED_BY_LICENCE }, { status: 403 });
 
   // resolveWindow caps the length, so one request cannot ask for unbounded work.
   const { from, to } = resolveWindow(asked.from.toISOString(), days);

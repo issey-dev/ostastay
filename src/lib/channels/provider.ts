@@ -28,6 +28,8 @@ export type ProviderCapabilities = {
   restrictions: readonly ("STOP_SELL" | "MIN_STAY" | "MAX_STAY" | "CLOSED_TO_ARRIVAL" | "CLOSED_TO_DEPARTURE")[];
   /** The vendor lists its rooms and rates, so mapping can offer a picker. */
   catalog: boolean;
+  /** A hotel is switched on once, after checks, before pushes are accepted. */
+  goLive: boolean;
   webhookAuth: "URL_TOKEN" | "SIGNATURE";
   /** Carries the hotel's own website bookings too. */
   directBookings: boolean;
@@ -84,6 +86,23 @@ export type ProviderCatalog = {
   ratePlans: { id: string; name: string; roomTypeId: string }[];
 };
 
+/** A hotel on the vendor's side, as one of its accounts sees it. */
+export type ExternalProperty = {
+  id: string;
+  name: string;
+  currency: string | null;
+  /** A test hotel: nothing sent to it reaches a real channel. */
+  sandbox: boolean;
+};
+
+export type ProviderReadiness = {
+  live: boolean;
+  /** Every check passed, so the hotel can be switched on. */
+  ready: boolean;
+  /** In the vendor's own words. `action` is what to do about a check that did not pass. */
+  checks: { id: string; passed: boolean; summary: string; action: string | null }[];
+};
+
 export interface ChannelProvider {
   /** Stored on ChannelConnection.provider. Must match a PROVIDERS entry in registry.ts. */
   readonly id: string;
@@ -107,6 +126,9 @@ export interface ChannelProvider {
   /** Turn a thrown error into a short operator-readable reason. Never echoes raw response bodies. */
   toConnectionError(e: unknown): string;
 
+  /** Required when capabilities.partnerAccount: every hotel these credentials reach. */
+  listProperties?(creds: StoredCredentials, sink?: ChannelLogSink): Promise<ExternalProperty[]>;
+
   // --- Outbound: availability + rates ---
   /** Build the exact body this provider expects from a provider-agnostic availability plan. */
   buildAvailabilityPayload(plan: ChannelAvailabilityPlan): AvailabilityPayload;
@@ -118,6 +140,16 @@ export interface ChannelProvider {
 
   /** Required when capabilities.catalog: the vendor's rooms and rates, to pick from when mapping. */
   fetchCatalog?(ctx: ProviderContext): Promise<ProviderCatalog>;
+
+  /** Required when capabilities.goLive. */
+  goLive?: {
+    readiness(ctx: ProviderContext): Promise<ProviderReadiness>;
+    /** Send this payload's prices and closings for the vendor to hold until go-live. `refused`
+     *  says what it would not take. */
+    sendAhead(payload: unknown, ctx: ProviderContext): Promise<{ refused: string | null }>;
+    /** Throws when the vendor refuses. Harmless when already live. */
+    switchOn(ctx: ProviderContext): Promise<void>;
+  };
 
   // --- Inbound: bookings ---
   fetchRecentBookings(since: Date, ctx: ProviderContext): Promise<unknown>;

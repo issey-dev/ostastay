@@ -27,13 +27,15 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
 
     const connection = await prisma.channelConnection.findUnique({
       where: { id },
-      select: { id: true, enterpriseId: true, name: true, webhookTokenHash: true, managedBy: true },
+      select: { id: true, enterpriseId: true, name: true, webhookTokenHash: true, managedBy: true, accountId: true },
     });
     if (!connection) {
       return NextResponse.json({ error: "Connection not found" }, { status: 404 });
     }
     // An enterprise's own Beds24 connection is theirs to run, from their Hub.
     assertOstaManaged(connection);
+    // Bookings on Uppsolut's account arrive signed, on that account's one address.
+    if (connection.accountId) throw new ForbiddenError("This connection has no webhook URL of its own: it uses the account's");
 
     const token = generateWebhookToken();
     await prisma.channelConnection.update({

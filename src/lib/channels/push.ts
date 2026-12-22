@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { ForbiddenError } from "@/lib/scope";
 import { hasCredentials } from "@/lib/channels/core/credentials";
 import { getProviderContext, isRateLimitPaused } from "@/lib/channels/connection";
+import { BLOCKED_BY_LICENCE, isProviderLicensed } from "@/lib/channels/licence";
 import { recordPushOutcome } from "@/lib/channels/push-batches";
 import { computeChannelAvailability, resolveWindow } from "@/lib/channels/sync";
 import { getProvider } from "@/lib/channels/providers/registry";
@@ -129,6 +130,9 @@ async function pushNow(opts: PushRequest): Promise<PushResult> {
   }
   if (!dryRun && provider.capabilities.syncDirection === "PULL") {
     return { ...base, status: "SKIPPED", reason: `${provider.displayName} reads availability from here itself`, roomTypeCount: 0, nightCount: 0 };
+  }
+  if (!dryRun && !(await isProviderLicensed(enterpriseId, provider.id))) {
+    return { ...base, status: "SKIPPED", reason: BLOCKED_BY_LICENCE, roomTypeCount: 0, nightCount: 0 };
   }
   if (!hasCredentials(link.connection)) {
     return { ...base, status: "SKIPPED", reason: "Connection has no credentials", roomTypeCount: 0, nightCount: 0 };

@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { requireSession, toErrorResponse } from "@/lib/scope";
 import { logActivity } from "@/lib/activity-log";
 import { authorizeConnection } from "@/lib/channels/hub-access";
+import { assertOwnAccount } from "@/lib/channels/connection";
 import { generateWebhookToken, hashWebhookToken } from "@/lib/channels/webhook-token";
 
 // Generate (or regenerate) the connection's inbound webhook URL. The enterprise pastes it
@@ -17,6 +18,8 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
     const { id } = await params;
     const ctx = await requireSession();
     const connection = await authorizeConnection(ctx, id, "update");
+    // Its bookings arrive signed, on the account's one address. A URL token would skip the signature.
+    assertOwnAccount(connection);
 
     const token = generateWebhookToken();
     await prisma.channelConnection.update({

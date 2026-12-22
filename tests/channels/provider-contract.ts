@@ -72,6 +72,8 @@ export function describeProviderContract(f: ContractFixtures) {
         expect(provider.verifySignature).toBeTypeOf("function");
         expect(provider.webhookPropertyId).toBeTypeOf("function");
       }
+      if (caps.partnerAccount) expect(provider.listProperties).toBeTypeOf("function");
+      if (caps.goLive) expect(provider.goLive).toBeTypeOf("object");
       if (caps.catalog) expect(provider.fetchCatalog).toBeTypeOf("function");
       if (caps.syncDirection === "PULL") {
         expect(provider.parseAriRequest).toBeTypeOf("function");

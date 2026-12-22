@@ -29,7 +29,7 @@ Everything is in `.agents/docs/`. The only markdown at the repository root is th
 |---|---|---|
 | [`NOTIFICATIONS_PLAN.md`](.agents/docs/NOTIFICATIONS_PLAN.md) | N0 to N3 built (8.10.0); N4 open | The header bell, any notification or toast-like feature, the web manifest, the service worker |
 | [`MARKETING_SITE_MIGRATION_PLAN.md`](.agents/docs/MARKETING_SITE_MIGRATION_PLAN.md) | Not started, on hold | `src/app/info` |
-| [`CHANNEL_PROVIDERS_PLAN.md`](.agents/docs/CHANNEL_PROVIDERS_PLAN.md) | Phase 0 released (9.13.0); Phases 1-2 merged; Phases 3-4 built (branch `feat/channel-providers`); Phases 5-6 open | `src/lib/channels/**`, adding ZimmerStack or any other channel manager |
+| [`CHANNEL_PROVIDERS_PLAN.md`](.agents/docs/CHANNEL_PROVIDERS_PLAN.md) | Phase 0 released (9.13.0); Phases 1-2 merged; Phases 3-5 built (branch `feat/channel-providers`); Phase 6 open | `src/lib/channels/**`, adding ZimmerStack or any other channel manager |
 
 ### Finished work: which dev log section to read
 

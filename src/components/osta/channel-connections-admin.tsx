@@ -12,14 +12,15 @@ import { StatusBadge } from "@/components/ui/status-badge"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form"
-import { SearchableSelect } from "@/components/ui/searchable-select"
+import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form"
 import { EmptyState } from "@/components/ui/empty-state"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ErrorState } from "@/components/ui/error-state"
 import { useConfirm } from "@/components/providers/confirm-provider"
 import { toast } from "@/lib/toast"
-import { ACTIVE_PROVIDER_INFO, getProviderInfo } from "@/lib/channels/providers/info"
+import { getProviderInfo } from "@/lib/channels/providers/info"
+import { ChannelAccountsCard } from "@/components/osta/channel-accounts-card"
+import { ChannelConnectDialog, type PropertyOption } from "@/components/osta/channel-connect-dialog"
 import {
   type Connection,
   ConnectionBadge,
@@ -47,6 +48,7 @@ type PlatformConnection = Connection & {
   enterprise: { id: string; name: string; slug: string }
   property: { id: string; name: string; code: string }
   externalPropertyId: string | null
+  blockedByLicence: boolean
 }
 
 /** An enterprise-run connection: whether it is running, nothing else. */
@@ -60,20 +62,6 @@ type EnterpriseConnection = {
   property: { id: string; name: string; code: string }
 }
 
-type PropertyOption = { id: string; name: string; code: string; enterpriseName: string }
-
-// Sent explicitly with the connect form; the picker comes with the second channel manager
-// (CHANNEL_PROVIDERS_PLAN.md, Phase 5).
-const CONNECT_TO = ACTIVE_PROVIDER_INFO[0]
-const MASTER_ACCOUNT = `the master ${CONNECT_TO.displayName} account`
-
-const connectSchema = z.object({
-  propertyId: z.string().min(1, "Pick the customer property"),
-  externalPropertyId: z.string().trim().min(1, `Enter the property's id in ${CONNECT_TO.displayName}`),
-  name: z.string().trim().min(1, "Give this connection a name").max(60, "Keep the name under 60 characters"),
-  inviteCode: z.string().trim().min(1, `Paste the invite code from ${MASTER_ACCOUNT}`),
-})
-type ConnectFormValues = z.infer<typeof connectSchema>
 
 const reauthSchema = z.object({
   inviteCode: z.string().trim().min(1, "Paste the new invite code"),
@@ -85,6 +73,7 @@ export function ChannelConnectionsAdmin({ canManage }: { canManage: boolean }) {
   const [connections, setConnections] = useState<PlatformConnection[]>([])
   const [enterpriseConnections, setEnterpriseConnections] = useState<EnterpriseConnection[]>([])
   const [properties, setProperties] = useState<PropertyOption[]>([])
+  const [channelAddons, setChannelAddons] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
   const [connectOpen, setConnectOpen] = useState(false)
@@ -97,11 +86,6 @@ export function ChannelConnectionsAdmin({ canManage }: { canManage: boolean }) {
   const [resyncBusy, setResyncBusy] = useState(false)
   const [resyncResult, setResyncResult] = useState<string | null>(null)
 
-  const connectForm = useForm<ConnectFormValues>({
-    resolver: zodResolver(connectSchema),
-    mode: "onChange",
-    defaultValues: { propertyId: "", externalPropertyId: "", name: "", inviteCode: "" },
-  })
   const reauthForm = useForm<ReauthFormValues>({
     resolver: zodResolver(reauthSchema),
     mode: "onChange",
@@ -119,6 +103,7 @@ export function ChannelConnectionsAdmin({ canManage }: { canManage: boolean }) {
       if (!connRes.ok || !entRes.ok) throw new Error("failed")
       const connData = await connRes.json()
       const entData = await entRes.json()
+      setChannelAddons(connData.channelAddons ?? [])
       const all: (PlatformConnection | EnterpriseConnection)[] = connData.connections ?? []
       setConnections(all.filter((c): c is PlatformConnection => c.managedBy === "OSTA"))
       setEnterpriseConnections(all.filter((c): c is EnterpriseConnection => c.managedBy === "ENTERPRISE"))
@@ -127,10 +112,11 @@ export function ChannelConnectionsAdmin({ canManage }: { canManage: boolean }) {
       setProperties(
         (Array.isArray(entData) ? entData : entData.properties ?? [])
           .filter((p: { enterprise?: { slug: string } }) => p.enterprise)
-          .map((p: { id: string; name: string; code: string; enterprise: { name: string } }) => ({
+          .map((p: { id: string; name: string; code: string; enterprise: { id: string; name: string } }) => ({
             id: p.id,
             name: p.name,
             code: p.code,
+            enterpriseId: p.enterprise.id,
             enterpriseName: p.enterprise.name,
           }))
       )
@@ -145,32 +131,17 @@ export function ChannelConnectionsAdmin({ canManage }: { canManage: boolean }) {
     void load()
   }, [load])
 
-  // The shared pool is per Beds24 ACCOUNT, so with one master account the most recently
-  // observed reading — whichever connection happened to see it — IS the pool's state.
-  const latestPool = useMemo(() => {
-    const observed = connections.filter((c) => c.rateLimitObservedAt !== null && c.rateLimitTotal !== null)
-    if (observed.length === 0) return null
-    return observed.reduce((a, b) =>
-      new Date(a.rateLimitObservedAt!).getTime() >= new Date(b.rateLimitObservedAt!).getTime() ? a : b
-    )
-  }, [connections])
-
-  const handleConnect = async (values: ConnectFormValues) => {
-    const res = await fetch("/api/osta/channels/connections", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ provider: CONNECT_TO.id, ...values }),
-    })
-    const data = await res.json().catch(() => ({}))
-    if (!res.ok) {
-      toast.error(data.error ?? "Could not connect")
-      return
+  // The shared pool is per ACCOUNT at the channel manager, so with one account at each, the most
+  // recent reading by any of its connections IS that pool's state.
+  const pools = useMemo(() => {
+    const latest = new Map<string, PlatformConnection>()
+    for (const c of connections) {
+      if (c.rateLimitObservedAt === null || c.rateLimitTotal === null) continue
+      const seen = latest.get(c.provider)
+      if (!seen || new Date(c.rateLimitObservedAt) > new Date(seen.rateLimitObservedAt!)) latest.set(c.provider, c)
     }
-    toast.success(`Connected "${values.name}"`)
-    setConnectOpen(false)
-    connectForm.reset()
-    await load()
-  }
+    return [...latest.values()]
+  }, [connections])
 
   const handleReauth = async (values: ReauthFormValues) => {
     if (!reauthFor) return
@@ -309,7 +280,9 @@ export function ChannelConnectionsAdmin({ canManage }: { canManage: boolean }) {
     const ok = await confirm({
       title: `Remove "${c.name}" from ${c.property.name} (${c.enterprise.name})?`,
       description:
-        `The stored credentials are deleted. Reconnecting needs a new invite code from the master ${getProviderInfo(c.provider).displayName} account.`,
+        c.platformAccount
+          ? `The property stops sending rooms and prices, and its room and rate mapping is deleted. The hotel stays in ${getProviderInfo(c.provider).displayName} and keeps selling what it last had: close it there too.`
+          : `The stored credentials are deleted. Reconnecting needs a new invite code from the master ${getProviderInfo(c.provider).displayName} account.`,
       confirmLabel: "Remove",
       destructive: true,
     })
@@ -346,24 +319,27 @@ export function ChannelConnectionsAdmin({ canManage }: { canManage: boolean }) {
 
   return (
     <div className="space-y-4">
-      {/* Account-wide credit pool — one master Beds24 account means every connection
-          below draws from this single budget. */}
+      <ChannelAccountsCard canManage={canManage} />
+
+      {/* Account-wide credit pools: every connection on an account draws from one budget. */}
       <Card>
         <CardHeader className="pb-2">
           <CardTitle className="text-sm font-medium text-muted-foreground">Shared API credit pool</CardTitle>
         </CardHeader>
-        <CardContent>
-          {latestPool ? (
-            <p className="text-sm">
-              <span className="text-2xl font-bold">
-                {latestPool.rateLimitRemaining} / {latestPool.rateLimitTotal}
-              </span>{" "}
-              <span className="text-muted-foreground">
-                credits remaining, as last observed {formatDateTime(latestPool.rateLimitObservedAt)} (via &ldquo;
-                {latestPool.name}&rdquo;). All connections share the master account&rsquo;s pool — set a pause
-                threshold on each so one busy property cannot starve the rest.
-              </span>
-            </p>
+        <CardContent className="space-y-2">
+          {pools.length > 0 ? (
+            pools.map((pool) => (
+              <p key={pool.provider} className="text-sm">
+                <span className="text-2xl font-bold">
+                  {pool.rateLimitRemaining} / {pool.rateLimitTotal}
+                </span>{" "}
+                <span className="text-muted-foreground">
+                  {getProviderInfo(pool.provider).displayName} credits remaining, as last observed {formatDateTime(pool.rateLimitObservedAt)} (via
+                  &ldquo;{pool.name}&rdquo;). Its connections share one pool: set a pause threshold on each so one busy property cannot
+                  starve the rest.
+                </span>
+              </p>
+            ))
           ) : (
             <p className="text-sm text-muted-foreground">
               Not yet observed — shown after the first real API call by any connection.
@@ -374,8 +350,7 @@ export function ChannelConnectionsAdmin({ canManage }: { canManage: boolean }) {
 
       <div className="flex items-center justify-between gap-4 max-sm:flex-col max-sm:items-stretch">
         <p className="text-sm text-muted-foreground">
-          One connection per customer property, each from an invite code generated in {MASTER_ACCOUNT}.
-          Credentials are encrypted at rest and never shown again after saving.
+          One connection per customer property. Credentials are encrypted at rest and never shown again after saving.
         </p>
         {canManage && (
           <Button onClick={() => setConnectOpen(true)}>
@@ -389,19 +364,20 @@ export function ChannelConnectionsAdmin({ canManage }: { canManage: boolean }) {
         <EmptyState
           icon={ArrowLeftRight}
           title="No connections run by Uppsolut yet"
-          description={`When a customer requests a property's connection, generate an invite code in ${MASTER_ACCOUNT} and connect that property here.`}
+          description="When a customer requests a property's connection, connect that property here."
         />
       ) : (
         <div className="space-y-3">
           {connections.map((c) => (
             <Card key={c.id}>
               <CardHeader>
-                <div className="flex items-start justify-between gap-4">
+                <div className="flex items-start justify-between gap-4 max-sm:flex-col">
                   <div className="min-w-0">
                     <CardTitle className="flex flex-wrap items-center gap-2 text-base">
                       {c.name}
                       <ConnectionBadge status={c.status} />
-                      {c.hasWebhook ? (
+                      {c.blockedByLicence && <Badge variant="destructive">Blocked by licence</Badge>}
+                      {c.platformAccount ? null : c.hasWebhook ? (
                         <Badge variant="secondary">Webhook set</Badge>
                       ) : (
                         <Badge variant="outline">No webhook</Badge>
@@ -420,15 +396,17 @@ export function ChannelConnectionsAdmin({ canManage }: { canManage: boolean }) {
                         <RefreshCw className={`h-4 w-4 mr-2 ${busyId === c.id ? "animate-spin" : ""}`} />
                         Check
                       </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => void handleGenerateWebhook(c)}
-                        disabled={busyId === c.id}
-                      >
-                        <ClipboardList className="h-4 w-4 mr-2" />
-                        {c.hasWebhook ? "Replace webhook URL" : "Generate webhook URL"}
-                      </Button>
+                      {!c.platformAccount && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => void handleGenerateWebhook(c)}
+                          disabled={busyId === c.id}
+                        >
+                          <ClipboardList className="h-4 w-4 mr-2" />
+                          {c.hasWebhook ? "Replace webhook URL" : "Generate webhook URL"}
+                        </Button>
+                      )}
                       <Button
                         variant="outline"
                         size="sm"
@@ -441,10 +419,12 @@ export function ChannelConnectionsAdmin({ canManage }: { canManage: boolean }) {
                         <ArrowLeftRight className="h-4 w-4 mr-2" />
                         Deep resync
                       </Button>
-                      <Button variant="outline" size="sm" onClick={() => setReauthFor(c)}>
-                        <KeyRound className="h-4 w-4 mr-2" />
-                        Re-authorize
-                      </Button>
+                      {!c.platformAccount && (
+                        <Button variant="outline" size="sm" onClick={() => setReauthFor(c)}>
+                          <KeyRound className="h-4 w-4 mr-2" />
+                          Re-authorize
+                        </Button>
+                      )}
                       <Button
                         variant="outline"
                         size="sm"
@@ -458,15 +438,29 @@ export function ChannelConnectionsAdmin({ canManage }: { canManage: boolean }) {
                 </div>
               </CardHeader>
               <CardContent className="space-y-3">
+                {c.blockedByLicence && (
+                  <p className="rounded-md border border-destructive/30 bg-destructive-muted px-3 py-2 text-sm text-destructive">
+                    The {getProviderInfo(c.provider).displayName} add-on is off for {c.enterprise.name}. Rooms and prices are not sent and
+                    bookings are not fetched, so the channels keep selling what they last had. Switch the add-on on, or close the hotel
+                    in {getProviderInfo(c.provider).displayName}.
+                  </p>
+                )}
                 <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
                   <div className="flex justify-between gap-4 sm:block">
                     <dt className="text-muted-foreground">Last checked</dt>
                     <dd className="font-medium">{formatDateTime(c.lastHealthCheckAt)}</dd>
                   </div>
-                  <div className="flex justify-between gap-4 sm:block">
-                    <dt className="text-muted-foreground">Credentials last refreshed</dt>
-                    <dd className="font-medium">{formatDateTime(c.lastTokenRefreshAt)}</dd>
-                  </div>
+                  {c.platformAccount ? (
+                    <div className="flex justify-between gap-4 sm:block">
+                      <dt className="text-muted-foreground">Runs on</dt>
+                      <dd className="font-medium">Uppsolut&rsquo;s {getProviderInfo(c.provider).displayName} account</dd>
+                    </div>
+                  ) : (
+                    <div className="flex justify-between gap-4 sm:block">
+                      <dt className="text-muted-foreground">Credentials last refreshed</dt>
+                      <dd className="font-medium">{formatDateTime(c.lastTokenRefreshAt)}</dd>
+                    </div>
+                  )}
                 </dl>
 
                 {c.hasCredentials && c.daysUntilRefreshTokenExpiry !== null && (
@@ -532,91 +526,13 @@ export function ChannelConnectionsAdmin({ canManage }: { canManage: boolean }) {
         </Card>
       )}
 
-      {/* Connect a customer property */}
-      <Dialog open={connectOpen} onOpenChange={setConnectOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Connect a customer property</DialogTitle>
-            <DialogDescription>
-              Use {MASTER_ACCOUNT}, and restrict the invite code to this property. {CONNECT_TO.inviteCodeHelp}
-            </DialogDescription>
-          </DialogHeader>
-          <Form {...connectForm}>
-            <form onSubmit={connectForm.handleSubmit(handleConnect)} className="space-y-4">
-              <FormField
-                control={connectForm.control}
-                name="propertyId"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Property</FormLabel>
-                    <FormControl>
-                      <SearchableSelect
-                        value={field.value}
-                        onChange={(v) => field.onChange(v ?? "")}
-                        placeholder="Select property..."
-                        options={properties
-                          .filter((p) => !connections.some((c) => c.property.id === p.id) && !enterpriseConnections.some((c) => c.property.id === p.id))
-                          .map((p) => ({ label: `${p.name} (${p.code}) — ${p.enterpriseName}`, value: p.id }))}
-                      />
-                    </FormControl>
-                    <FormDescription>The customer property this connection serves. A property has one connection.</FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={connectForm.control}
-                name="externalPropertyId"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{CONNECT_TO.displayName} property ID</FormLabel>
-                    <FormControl>
-                      <Input placeholder={CONNECT_TO.propertyIdExample} autoComplete="off" {...field} />
-                    </FormControl>
-                    <FormDescription>The property&rsquo;s id in {MASTER_ACCOUNT}.</FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={connectForm.control}
-                name="name"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Connection name</FormLabel>
-                    <FormControl>
-                      <Input placeholder={`e.g. ${CONNECT_TO.displayName} — Veyo Beach Resort`} {...field} />
-                    </FormControl>
-                    <FormDescription>Only used to tell connections apart.</FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={connectForm.control}
-                name="inviteCode"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Invite code</FormLabel>
-                    <FormControl>
-                      <Input placeholder="Paste the invite code" autoComplete="off" {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <DialogFooter>
-                <Button type="button" variant="outline" onClick={() => setConnectOpen(false)}>
-                  Cancel
-                </Button>
-                <Button type="submit" disabled={connectForm.formState.isSubmitting}>
-                  {connectForm.formState.isSubmitting ? "Connecting..." : "Connect"}
-                </Button>
-              </DialogFooter>
-            </form>
-          </Form>
-        </DialogContent>
-      </Dialog>
+      <ChannelConnectDialog
+        open={connectOpen}
+        onOpenChange={setConnectOpen}
+        properties={properties.filter((p) => ![...connections, ...enterpriseConnections].some((c) => c.property.id === p.id))}
+        channelAddons={channelAddons}
+        onConnected={load}
+      />
 
       {/* Re-authorize */}
       <Dialog open={reauthFor !== null} onOpenChange={(o) => !o && setReauthFor(null)}>

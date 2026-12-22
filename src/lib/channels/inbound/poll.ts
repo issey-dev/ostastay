@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import { hasCredentials, HAS_CREDENTIALS_WHERE } from "@/lib/channels/core/credentials";
 import { getProviderContext, isRateLimitPaused } from "@/lib/channels/connection";
+import { BLOCKED_BY_LICENCE, isProviderLicensed } from "@/lib/channels/licence";
 import { receiveBookings } from "@/lib/channels/inbound/receive";
 import { getProvider } from "@/lib/channels/providers/registry";
 import { RETIRED_MESSAGE } from "@/lib/channels/providers/retired";
@@ -89,6 +90,9 @@ export async function pollConnection(
   const provider = getProvider(connection.provider);
   if (provider.retired) {
     return { ...base, status: "SKIPPED", reason: RETIRED_MESSAGE };
+  }
+  if (!(await isProviderLicensed(connection.enterpriseId, provider.id))) {
+    return { ...base, status: "SKIPPED", reason: BLOCKED_BY_LICENCE };
   }
   if (!hasCredentials(connection)) {
     return { ...base, status: "SKIPPED", reason: "Connection has no credentials" };

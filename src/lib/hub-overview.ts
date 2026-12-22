@@ -5,6 +5,7 @@ import { getPropertySettings } from "@/lib/property-settings"
 import { resolveChargeCode } from "@/lib/posting/resolve-charge-code"
 import { registerOverview } from "@/lib/green-tax-registry"
 import { JOBS } from "@/lib/jobs"
+import { BLOCKED_BY_LICENCE, isProviderLicensed } from "@/lib/channels/licence"
 import { getProvider } from "@/lib/channels/providers/registry"
 import { resolveBusinessDate } from "@/lib/business-date"
 import { minutesPastAuditTime, propertyLocalNow } from "@/lib/night-audit/scheduled"
@@ -135,6 +136,9 @@ export async function loadHubOverview(ctx: AuthContext, slug: string): Promise<H
             : "INACTIVE"
       channels.push({ propertyId: p.id, propertyName: p.name, status, href: `${base}/channel-manager` })
 
+      if (connection && !(await isProviderLicensed(ctx.enterpriseId, connection.provider))) {
+        add({ id: `${p.id}:channel-licence`, severity: "critical", title: "Channel manager is paused", detail: `${BLOCKED_BY_LICENCE}. Rooms and prices are no longer sent, so channels may sell rooms you no longer have. Contact Uppsolut.`, path: "channel-manager", actionLabel: "See the connection" })
+      }
       if (status === "ERROR") {
         add({ id: `${p.id}:channel-error`, severity: "critical", title: "Channel manager connection is failing", detail: connection?.lastError ?? "The last exchange with the channel manager failed.", path: "channel-manager", actionLabel: "Check the connection" })
       }

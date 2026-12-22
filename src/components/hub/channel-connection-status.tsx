@@ -17,7 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { ErrorState } from "@/components/ui/error-state"
 import { useConfirm } from "@/components/providers/confirm-provider"
 import { toast } from "@/lib/toast"
-import { ACTIVE_PROVIDER_INFO, getProviderInfo, type ProviderInfo } from "@/lib/channels/providers/info"
+import { getProviderInfo, SELF_SERVICE_PROVIDER_INFO, type ProviderInfo } from "@/lib/channels/providers/info"
 import { type Connection, ConnectionBadge, RateLimitPanel, PollWindowRow, formatDateTime } from "@/components/hub/connection-shared"
 
 // A property's channel-manager Connection screen. One connection per property
@@ -39,9 +39,9 @@ type PropertyLink = {
   connectionId: string
 }
 
-// The channel manager a new connection is made to, sent explicitly with the form. Only one can
-// be connected today; the picker comes with the second (CHANNEL_PROVIDERS_PLAN.md, Phase 5).
-const CONNECT_TO = ACTIVE_PROVIDER_INFO[0]
+// The channel manager a new connection is made to, sent explicitly with the form. Only one can be
+// connected by the customer; the others are connected by Uppsolut (platformAccountOnly).
+const CONNECT_TO = SELF_SERVICE_PROVIDER_INFO[0]
 
 function externalPropertyIdField(info: ProviderInfo) {
   const field = z.string().trim().min(1, `Enter this property's id in ${info.displayName}`)
@@ -76,7 +76,8 @@ export function ChannelConnectionStatus({
   canDelete: boolean
 }) {
   const confirm = useConfirm()
-  const [connection, setConnection] = useState<Connection | null>(null)
+  const [connection, setConnection] = useState<(Connection & { blockedByLicence?: boolean }) | null>(null)
+  const [connectedByUppsolut, setConnectedByUppsolut] = useState<string[]>([])
   const [link, setLink] = useState<PropertyLink | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
@@ -109,7 +110,9 @@ export function ChannelConnectionStatus({
         fetch(`/api/hub/property-links?propertyId=${propertyId}`),
       ])
       if (!connRes.ok || !linkRes.ok) throw new Error("failed")
-      setConnection((await connRes.json()).connection ?? null)
+      const connData = await connRes.json()
+      setConnection(connData.connection ?? null)
+      setConnectedByUppsolut(connData.connectedByUppsolut ?? [])
       setLink((await linkRes.json()).link ?? null)
     } catch {
       setLoadError(true)
@@ -305,6 +308,12 @@ export function ChannelConnectionStatus({
             ) : undefined
           }
         />
+        {connectedByUppsolut.length > 0 && (
+          <p className="mt-3 text-center text-sm">
+            Your licence includes {connectedByUppsolut.map((id) => getProviderInfo(id).displayName).join(" and ")}, which Uppsolut connects for
+            you. Contact Uppsolut to use it for this property.
+          </p>
+        )}
         <p className="mt-3 text-center text-sm text-muted-foreground">
           Not sure how? Follow the{" "}
           <a className="underline underline-offset-2" href={SETUP_GUIDE} target="_blank" rel="noreferrer">
@@ -327,14 +336,15 @@ export function ChannelConnectionStatus({
     <div className="space-y-4">
       <Card>
         <CardHeader>
-          <div className="flex items-start justify-between gap-4">
+          <div className="flex items-start justify-between gap-4 max-sm:flex-col">
             <div className="min-w-0">
               <CardTitle className="flex flex-wrap items-center gap-2 text-base">
                 {c.name}
                 <ConnectionBadge status={c.status} />
-                {c.hasWebhook ? <Badge variant="secondary">Webhook set</Badge> : <Badge variant="outline">No webhook</Badge>}
+                {c.blockedByLicence && <Badge variant="destructive">Paused</Badge>}
+                {c.platformAccount ? null : c.hasWebhook ? <Badge variant="secondary">Webhook set</Badge> : <Badge variant="outline">No webhook</Badge>}
               </CardTitle>
-              <CardDescription>{info.displayName}</CardDescription>
+              <CardDescription>{c.platformAccount ? `${info.displayName}, connected and run by Uppsolut` : info.displayName}</CardDescription>
             </div>
             {canUpdate && (
               <div className="flex shrink-0 flex-wrap justify-end gap-2">
@@ -342,10 +352,12 @@ export function ChannelConnectionStatus({
                   <RefreshCw className={`h-4 w-4 mr-2 ${busy ? "animate-spin" : ""}`} />
                   Check
                 </Button>
-                <Button variant="outline" size="sm" onClick={() => void handleGenerateWebhook()} disabled={busy}>
-                  <ClipboardList className="h-4 w-4 mr-2" />
-                  {c.hasWebhook ? "Replace webhook URL" : "Generate webhook URL"}
-                </Button>
+                {!c.platformAccount && (
+                  <Button variant="outline" size="sm" onClick={() => void handleGenerateWebhook()} disabled={busy}>
+                    <ClipboardList className="h-4 w-4 mr-2" />
+                    {c.hasWebhook ? "Replace webhook URL" : "Generate webhook URL"}
+                  </Button>
+                )}
                 <Button
                   variant="outline"
                   size="sm"
@@ -358,11 +370,13 @@ export function ChannelConnectionStatus({
                   <ArrowLeftRight className="h-4 w-4 mr-2" />
                   Deep resync
                 </Button>
-                <Button variant="outline" size="sm" onClick={() => setReauthOpen(true)}>
-                  <KeyRound className="h-4 w-4 mr-2" />
-                  Re-authorize
-                </Button>
-                {canDelete && (
+                {!c.platformAccount && (
+                  <Button variant="outline" size="sm" onClick={() => setReauthOpen(true)}>
+                    <KeyRound className="h-4 w-4 mr-2" />
+                    Re-authorize
+                  </Button>
+                )}
+                {canDelete && !c.platformAccount && (
                   <Button
                     variant="outline"
                     size="sm"
@@ -378,15 +392,23 @@ export function ChannelConnectionStatus({
           </div>
         </CardHeader>
         <CardContent className="space-y-3">
+          {c.blockedByLicence && (
+            <p className="rounded-md border border-destructive/30 bg-destructive-muted px-3 py-2 text-sm text-destructive">
+              {info.displayName} is not in your licence at the moment. Rooms and prices are no longer sent, so channels may sell rooms you no
+              longer have. Contact Uppsolut.
+            </p>
+          )}
           <dl className="grid gap-x-6 gap-y-2 text-sm md:grid-cols-2">
             <div className="flex justify-between gap-4 md:block">
               <dt className="text-muted-foreground">Last checked</dt>
               <dd className="font-medium">{formatDateTime(c.lastHealthCheckAt)}</dd>
             </div>
-            <div className="flex justify-between gap-4 md:block">
-              <dt className="text-muted-foreground">Credentials last refreshed</dt>
-              <dd className="font-medium">{formatDateTime(c.lastTokenRefreshAt)}</dd>
-            </div>
+            {!c.platformAccount && (
+              <div className="flex justify-between gap-4 md:block">
+                <dt className="text-muted-foreground">Credentials last refreshed</dt>
+                <dd className="font-medium">{formatDateTime(c.lastTokenRefreshAt)}</dd>
+              </div>
+            )}
           </dl>
 
           {c.hasCredentials && c.daysUntilRefreshTokenExpiry !== null && (
@@ -422,7 +444,7 @@ export function ChannelConnectionStatus({
           <div className="space-y-2 rounded-md border border-border p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-medium">{info.displayName} property</span>
-              {canUpdate && link && (
+              {canUpdate && link && !c.platformAccount && (
                 <Button
                   variant="ghost"
                   size="sm"

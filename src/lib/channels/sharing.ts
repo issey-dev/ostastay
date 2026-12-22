@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import { ForbiddenError } from "@/lib/scope";
 import { assertChannelCapacity } from "@/lib/license";
+import type { ProviderCapabilities } from "@/lib/channels/provider";
 import { getProvider } from "@/lib/channels/providers/registry";
 
 // Sharing / mapping: which properties a channel-manager connection covers, and how this
@@ -26,6 +27,8 @@ export type PublicRatePlanMap = {
   ratePlanCode: string;
   /** The plan's one external rate. Null when unmapped, or mapped per room type. */
   externalRateId: string | null;
+  /** Its external rate for each room type, for vendors whose rates belong to one room type. */
+  byRoomType: { roomTypeId: string; externalRateId: string }[];
 };
 
 export type PublicPropertyLink = {
@@ -34,6 +37,12 @@ export type PublicPropertyLink = {
   connectionName: string;
   /** ChannelConnection.provider: the screens take their vendor wording from it. */
   provider: string;
+  /** What the provider can do that the mapping screen shows. */
+  rateMapping: ProviderCapabilities["rateMapping"];
+  hasCatalog: boolean;
+  hasGoLive: boolean;
+  /** The latest push the vendor did not confirm in full on the spot. */
+  lastPush: { state: string; sentAt: string; refusedSummary: string | null } | null;
   propertyId: string;
   propertyName: string;
   externalPropertyId: string;
@@ -81,7 +90,7 @@ export async function listPropertyLinks(enterpriseId: string, onlyPropertyId?: s
   const links = await prisma.channelPropertyLink.findMany({
     where: { connection: { enterpriseId }, ...(onlyPropertyId ? { propertyId: onlyPropertyId } : {}) },
     include: {
-      connection: { select: { id: true, name: true, provider: true } },
+      connection: { select: { id: true, name: true, provider: true, pushBatches: { orderBy: { sentAt: "desc" }, take: 1 } } },
       property: { select: { id: true, name: true } },
       roomTypeMaps: true,
       ratePlanMaps: true,
@@ -119,12 +128,18 @@ export async function listPropertyLinks(enterpriseId: string, onlyPropertyId?: s
       }));
 
       const { unmapped, ready } = computeReadiness(roomTypeRows);
+      const { capabilities } = getProvider(link.connection.provider);
+      const [lastPush] = link.connection.pushBatches;
 
       return {
         id: link.id,
         connectionId: link.connection.id,
         connectionName: link.connection.name,
         provider: link.connection.provider,
+        rateMapping: capabilities.rateMapping,
+        hasCatalog: capabilities.catalog,
+        hasGoLive: capabilities.goLive,
+        lastPush: lastPush ? { state: lastPush.state, sentAt: lastPush.sentAt.toISOString(), refusedSummary: lastPush.refusedSummary } : null,
         propertyId: link.property.id,
         propertyName: link.property.name,
         externalPropertyId: link.externalPropertyId,
@@ -135,6 +150,9 @@ export async function listPropertyLinks(enterpriseId: string, onlyPropertyId?: s
           ratePlanName: rp.name,
           ratePlanCode: rp.code,
           externalRateId: rpMapById.get(rp.id)?.externalRateId ?? null,
+          byRoomType: link.ratePlanMaps.flatMap((m) =>
+            m.ratePlanId === rp.id && m.roomTypeId ? [{ roomTypeId: m.roomTypeId, externalRateId: m.externalRateId }] : []
+          ),
         })),
         unmappedRoomTypeCount: unmapped,
         ready,
@@ -215,15 +233,23 @@ export async function setRoomTypeMapping(params: {
     throw new ForbiddenError("PM (pseudo) room types are not supported on channels and cannot be mapped");
   }
 
-  if (!externalRoomId.trim()) {
-    await prisma.channelRoomTypeMap.deleteMany({ where: { roomTypeId } });
-    return null;
-  }
-
-  return prisma.channelRoomTypeMap.upsert({
-    where: { roomTypeId },
-    update: { externalRoomId: externalRoomId.trim(), linkId, ...(shared === undefined ? {} : { shared }) },
-    create: { linkId, roomTypeId, externalRoomId: externalRoomId.trim(), shared: shared ?? true },
+  const externalId = externalRoomId.trim();
+  return prisma.$transaction(async (tx) => {
+    const before = await tx.channelRoomTypeMap.findUnique({ where: { roomTypeId }, select: { externalRoomId: true } });
+    // Rates matched for this room type belong to the external room it was matched to. Left behind,
+    // they would send its prices to that other room.
+    if (before && before.externalRoomId !== externalId) {
+      await tx.channelRatePlanMap.deleteMany({ where: { linkId, roomTypeId } });
+    }
+    if (!externalId) {
+      await tx.channelRoomTypeMap.deleteMany({ where: { roomTypeId } });
+      return null;
+    }
+    return tx.channelRoomTypeMap.upsert({
+      where: { roomTypeId },
+      update: { externalRoomId: externalId, linkId, ...(shared === undefined ? {} : { shared }) },
+      create: { linkId, roomTypeId, externalRoomId: externalId, shared: shared ?? true },
+    });
   });
 }
 
@@ -279,6 +305,18 @@ export async function setRatePlanMapping(params: {
     : prisma.channelRatePlanMap.create({ data: { linkId, ratePlanId, roomTypeId, externalRateId: trimmedRate } });
 }
 
+export async function assertMappingComplete(enterpriseId: string, linkId: string): Promise<void> {
+  const current = await assertLinkInEnterprise(linkId, enterpriseId);
+  const [link] = await listPropertyLinks(enterpriseId, current.propertyId);
+  if (!link?.ready) {
+    throw new ForbiddenError(
+      link && link.unmappedRoomTypeCount > 0
+        ? `${link.unmappedRoomTypeCount} active room type(s) are not mapped yet`
+        : "Nothing is mapped to share yet"
+    );
+  }
+}
+
 /**
  * Turn sharing on or off for a link.
  *
@@ -290,19 +328,7 @@ export async function setRatePlanMapping(params: {
 export async function setSyncEnabled(params: { enterpriseId: string; linkId: string; enabled: boolean }) {
   const { enterpriseId, linkId, enabled } = params;
   await assertLinkInEnterprise(linkId, enterpriseId);
-
-  if (enabled) {
-    const current = await assertLinkInEnterprise(linkId, enterpriseId);
-    const links = await listPropertyLinks(enterpriseId, current.propertyId);
-    const link = links.find((l) => l.id === linkId);
-    if (!link?.ready) {
-      throw new ForbiddenError(
-        link && link.unmappedRoomTypeCount > 0
-          ? `${link.unmappedRoomTypeCount} active room type(s) are not mapped yet`
-          : "Nothing is mapped to share yet"
-      );
-    }
-  }
+  if (enabled) await assertMappingComplete(enterpriseId, linkId);
 
   return prisma.channelPropertyLink.update({ where: { id: linkId }, data: { syncEnabled: enabled } });
 }

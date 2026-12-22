@@ -7,13 +7,15 @@ import { MobileCard, MobileCardList } from "@/components/ui/mobile-card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { AvailabilityPreview } from "@/components/hub/availability-preview"
 import type { ProviderInfo } from "@/lib/channels/providers/info"
-import { MappingInput } from "@/components/hub/mapping/mapping-input"
+import { MappingField } from "@/components/hub/mapping/mapping-field"
+import type { RoomTypeMap } from "@/components/hub/mapping/room-type-tab"
 
 export type RatePlanMap = {
   ratePlanId: string
   ratePlanName: string
   ratePlanCode: string
   externalRateId: string | null
+  byRoomType: { roomTypeId: string; externalRateId: string }[]
 }
 
 // External price slot ↔ rate plan, plus sending those prices for a chosen date range.
@@ -27,6 +29,8 @@ export function RatePlanTab({
   linkId,
   propertyName,
   ratePlans,
+  roomTypes,
+  catalogRates,
   canManage,
   onPatch,
 }: {
@@ -34,15 +38,36 @@ export function RatePlanTab({
   linkId: string
   propertyName: string
   ratePlans: RatePlanMap[]
+  /** Set when each external rate belongs to one room type: a plan is then mapped once per room type. */
+  roomTypes: RoomTypeMap[] | null
+  /** The channel manager's own rates to pick from, or null to type ids. */
+  catalogRates: { id: string; name: string; roomTypeId: string | null }[] | null
   canManage: boolean
   onPatch: (payload: Record<string, unknown>, successMessage?: string) => Promise<boolean>
 }) {
   const [sendOpen, setSendOpen] = useState(false)
 
+  const mappedRooms = roomTypes?.filter((rt) => rt.isActive && rt.externalRoomId) ?? null
+  const toOptions = (rates: typeof catalogRates) => rates?.map((r) => ({ label: r.name, value: r.id, keywords: r.id })) ?? null
+  const rows = ratePlans.flatMap((rp) =>
+    mappedRooms
+      ? mappedRooms.map((rt) => ({
+          key: `${rp.ratePlanId}-${rt.roomTypeId}`,
+          plan: rp,
+          room: rt as RoomTypeMap | null,
+          value: rp.byRoomType.find((m) => m.roomTypeId === rt.roomTypeId)?.externalRateId ?? "",
+          options: toOptions(catalogRates?.filter((r) => r.roomTypeId === rt.externalRoomId) ?? null),
+          target: { ratePlanId: rp.ratePlanId, roomTypeId: rt.roomTypeId } as Record<string, string>,
+        }))
+      : [{ key: rp.ratePlanId, plan: rp, room: null, value: rp.externalRateId ?? "", options: toOptions(catalogRates), target: { ratePlanId: rp.ratePlanId } }]
+  )
+
   return (
     <div className="space-y-5">
       {ratePlans.length === 0 ? (
         <p className="text-sm text-muted-foreground">This property has no rate plans to map yet.</p>
+      ) : rows.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Map the room types first. Each rate plan is then mapped once for every mapped room type.</p>
       ) : (
         <>
           <p className="text-xs text-muted-foreground">
@@ -51,17 +76,18 @@ export function RatePlanTab({
           {/* Phone view — the mapping input needs its own row width to be usable with a
               thumb, so each rate plan becomes a small card. */}
           <MobileCardList>
-            {ratePlans.map((rp) => (
+            {rows.map((row) => (
               <MobileCard
-                key={rp.ratePlanId}
-                title={rp.ratePlanName}
-                subtitle={<span className="font-mono">{rp.ratePlanCode}</span>}
+                key={row.key}
+                title={row.plan.ratePlanName}
+                subtitle={row.room ? row.room.roomTypeName : <span className="font-mono">{row.plan.ratePlanCode}</span>}
               >
-                <MappingInput
-                  value={rp.externalRateId ?? ""}
+                <MappingField
+                  value={row.value}
+                  options={row.options}
                   disabled={!canManage}
                   placeholder={provider.rateIdExample}
-                  onSave={(v) => onPatch({ ratePlanId: rp.ratePlanId, externalRateId: v }, "Mapping saved")}
+                  onSave={(v) => onPatch({ ...row.target, externalRateId: v }, "Mapping saved")}
                 />
               </MobileCard>
             ))}
@@ -72,22 +98,25 @@ export function RatePlanTab({
               <TableHeader>
                 <TableRow>
                   <TableHead>Rate plan</TableHead>
+                  {mappedRooms && <TableHead>Room type</TableHead>}
                   <TableHead>{provider.rateIdColumn}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {ratePlans.map((rp) => (
-                  <TableRow key={rp.ratePlanId}>
+                {rows.map((row) => (
+                  <TableRow key={row.key}>
                     <TableCell>
-                      <span className="text-sm font-medium">{rp.ratePlanName}</span>
-                      <span className="ml-2 font-mono text-xs text-muted-foreground">{rp.ratePlanCode}</span>
+                      <span className="text-sm font-medium">{row.plan.ratePlanName}</span>
+                      <span className="ml-2 font-mono text-xs text-muted-foreground">{row.plan.ratePlanCode}</span>
                     </TableCell>
+                    {row.room && <TableCell className="text-sm">{row.room.roomTypeName}</TableCell>}
                     <TableCell>
-                      <MappingInput
-                        value={rp.externalRateId ?? ""}
+                      <MappingField
+                        value={row.value}
+                        options={row.options}
                         disabled={!canManage}
                         placeholder={provider.rateIdExample}
-                        onSave={(v) => onPatch({ ratePlanId: rp.ratePlanId, externalRateId: v }, "Mapping saved")}
+                        onSave={(v) => onPatch({ ...row.target, externalRateId: v }, "Mapping saved")}
                       />
                     </TableCell>
                   </TableRow>

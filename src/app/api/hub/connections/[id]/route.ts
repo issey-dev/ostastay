@@ -8,6 +8,8 @@ import {
   setRateLimitPauseThreshold,
   setPollLookbackHours,
   getPropertyConnection,
+  setExternalPropertyId,
+  assertOwnAccount,
 } from "@/lib/channels/connection";
 import { ChannelAuthError, ChannelApiError } from "@/lib/channels/core/errors";
 import { getProvider } from "@/lib/channels/providers/registry";
@@ -64,8 +66,9 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       if (!externalPropertyId) {
         return NextResponse.json({ error: "The channel manager's property ID is required" }, { status: 400 });
       }
+      assertOwnAccount(existing);
       try {
-        await prisma.channelPropertyLink.update({ where: { propertyId: existing.propertyId }, data: { externalPropertyId } });
+        await setExternalPropertyId(existing, externalPropertyId);
       } catch (e) {
         if (typeof e === "object" && e !== null && "code" in e && e.code === "P2002") {
           return NextResponse.json({ error: `That ${getProvider(existing.provider).displayName} property id is already linked to another property` }, { status: 409 });
@@ -83,6 +86,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       return NextResponse.json({ connection: await getPropertyConnection(existing.propertyId) });
     }
 
+    assertOwnAccount(existing);
     const input = readSetupInput(existing.provider, body);
     if (!input.ok) {
       return NextResponse.json({ error: input.error }, { status: 400 });
@@ -117,6 +121,7 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
     const { id } = await params;
     const ctx = await requireSession();
     const existing = await authorizeConnection(ctx, id, "delete");
+    assertOwnAccount(existing);
 
     await prisma.channelConnection.delete({ where: { id } });
 

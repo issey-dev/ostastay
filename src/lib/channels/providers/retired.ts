@@ -25,6 +25,7 @@ export function retiredProvider(id: string, displayName: string): ChannelProvide
       rateMapping: "PER_PLAN",
       restrictions: [],
       catalog: false,
+      goLive: false,
       webhookAuth: "URL_TOKEN",
       directBookings: false,
       syncDirection: "PUSH",

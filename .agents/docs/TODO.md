@@ -175,6 +175,9 @@ checks and the quote.
 
 ### Channel manager
 
+- [ ] 2026-12-22: icons ignore a colour class set on themselves (`<Icon className="text-success" />` draws
+  in the text colour; seen in the browser). Several screens rely on it. Fix once in
+  `src/components/icons.tsx`; until then put the colour on a wrapper.
 - [ ] 2026-12-22: derived rate plans can be published at the wrong price. When the parent plan has no
   price for a night, Night Audit and the booking quote apply the plan's adjustment to the Base
   plan's price, but `src/lib/channels/rates.ts` publishes the Base price unadjusted. It also reads

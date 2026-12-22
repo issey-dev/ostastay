@@ -5,7 +5,8 @@ import { authorizePropertyParam } from "@/lib/channels/hub-access";
 import { getPropertyConnection, createConnection } from "@/lib/channels/connection";
 import { ChannelAuthError, ChannelApiError } from "@/lib/channels/core/errors";
 import { getProvider, isConnectableProvider } from "@/lib/channels/providers/registry";
-import { readSetupInput } from "@/lib/channels/providers/info";
+import { isProviderLicensed } from "@/lib/channels/licence";
+import { ACTIVE_PROVIDER_INFO, getProviderInfo, readSetupInput } from "@/lib/channels/providers/info";
 
 // A property's channel-manager connection (one per property) — see
 // .agents/docs/HUB_CHANNEL_MANAGER_PLAN.md and src/lib/channels/hub-access.ts. ?propertyId=
@@ -20,7 +21,12 @@ export async function GET(request: Request) {
     const ctx = await requireSession();
     const propertyId = await authorizePropertyParam(ctx, request, "view");
 
-    return NextResponse.json({ connection: await getPropertyConnection(propertyId) });
+    // Channel managers in this enterprise's licence that only Uppsolut can connect, to point to them.
+    const connectedByUppsolut: string[] = [];
+    for (const p of ACTIVE_PROVIDER_INFO) {
+      if (p.platformAccountOnly && (await isProviderLicensed(ctx.enterpriseId, p.id))) connectedByUppsolut.push(p.id);
+    }
+    return NextResponse.json({ connection: await getPropertyConnection(propertyId), connectedByUppsolut });
   } catch (error) {
     const { status, body } = toErrorResponse(error);
     return NextResponse.json(body, { status });
@@ -54,6 +60,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "The channel manager's property ID is required" }, { status: 400 });
     }
     if (!name) return NextResponse.json({ error: "A connection name is required" }, { status: 400 });
+    if (getProviderInfo(provider).platformAccountOnly) {
+      return NextResponse.json({ error: `${getProviderInfo(provider).displayName} is connected by Uppsolut. Contact Uppsolut to connect this property` }, { status: 403 });
+    }
     const input = readSetupInput(provider, body);
     if (!input.ok) return NextResponse.json({ error: input.error }, { status: 400 });
 

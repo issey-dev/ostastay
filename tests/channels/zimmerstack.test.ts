@@ -43,6 +43,7 @@ beforeAll(async () => {
   const slug = `zs-${randomBytes(4).toString("hex")}`;
   enterpriseId = (await prisma.enterprise.create({ data: { name: "Zimmer", slug } })).id;
   await prisma.enterpriseLicense.create({ data: { enterpriseId, tier: "STANDARD", maxProperties: 50 } });
+  await prisma.enterpriseAddonAccess.create({ data: { enterpriseId, module: "CHANNEL_ZIMMERSTACK", enabled: true } });
 });
 beforeEach(() => {
   calls = [];

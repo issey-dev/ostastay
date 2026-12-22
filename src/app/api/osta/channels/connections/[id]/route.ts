@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireSession, requirePermission, toErrorResponse, ForbiddenError } from "@/lib/scope";
 import { logActivity } from "@/lib/activity-log";
-import { reauthorizeConnection, setRateLimitPauseThreshold, setPollLookbackHours, listAllConnections, assertOstaManaged } from "@/lib/channels/connection";
+import { reauthorizeConnection, setRateLimitPauseThreshold, setPollLookbackHours, listAllConnections, assertOstaManaged, setExternalPropertyId } from "@/lib/channels/connection";
 import { ChannelAuthError, ChannelApiError } from "@/lib/channels/core/errors";
 import { getProvider } from "@/lib/channels/providers/registry";
 import { readSetupInput } from "@/lib/channels/providers/info";
@@ -73,7 +73,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       if (!externalPropertyId) {
         return NextResponse.json({ error: "The channel manager's property ID is required" }, { status: 400 });
       }
-      await prisma.channelPropertyLink.update({ where: { propertyId: existing.propertyId }, data: { externalPropertyId } });
+      await setExternalPropertyId(existing, externalPropertyId);
       await logActivity({
         ctx,
         module: "INTEGRATIONS",

@@ -23,6 +23,8 @@ export type Connection = {
   name: string
   status: string
   hasCredentials: boolean
+  /** Runs on Uppsolut's own account at the channel manager. */
+  platformAccount: boolean
   /** Whether an inbound webhook URL exists. The token itself is never in any response. */
   hasWebhook: boolean
   lastTokenRefreshAt: string | null

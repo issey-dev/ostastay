@@ -30,6 +30,7 @@ const PLAIN: Record<string, string> = {
   ARI_NOT_AUTHORITATIVE: "This hotel is not live in ZimmerStack yet, so nothing was sent",
   WRITES_FROZEN: "ZimmerStack has paused all updates for now",
   WRITES_SUSPENDED: "ZimmerStack has suspended our updates. Contact their support",
+  NOT_READY: "ZimmerStack's checks for going live have not all passed yet",
   RATE_LIMITED: "ZimmerStack is limiting how fast we can send",
 };
 
@@ -53,12 +54,14 @@ export type Call = {
   apiKey: string;
   propertyId?: string | null;
   sink?: ChannelLogSink;
+  /** Say we know the hotel is not live yet, so prices are stored for its go-live, not refused. */
+  beforeGoLive?: boolean;
 };
 
 /** One request, repeated only where ZimmerStack says it is safe: a 429, a 5xx or no answer. */
 export async function call(
   c: Call,
-  method: "GET" | "PUT",
+  method: "GET" | "PUT" | "POST",
   path: string,
   operation: string,
   body?: { updates: unknown[] }
@@ -66,7 +69,9 @@ export async function call(
   const headers: Record<string, string> = {
     Authorization: `Bearer ${c.apiKey}`,
     ...(c.propertyId ? { "X-ZS-Property": c.propertyId } : {}),
-    ...(body ? { "Content-Type": "application/json", "x-idempotency-key": randomUUID() } : {}),
+    ...(c.beforeGoLive ? { "X-ZS-Before-Go-Live": "true" } : {}),
+    ...(body ? { "Content-Type": "application/json" } : {}),
+    ...(method === "GET" ? {} : { "x-idempotency-key": randomUUID() }),
   };
 
   for (let attempt = 1; ; attempt++) {

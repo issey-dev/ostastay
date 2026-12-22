@@ -38,6 +38,7 @@ export const beds24Provider: ChannelProvider = {
     rateMapping: "PER_PLAN",
     restrictions: ["STOP_SELL"],
     catalog: false,
+    goLive: false,
     webhookAuth: "URL_TOKEN",
     directBookings: false,
     syncDirection: "PUSH",

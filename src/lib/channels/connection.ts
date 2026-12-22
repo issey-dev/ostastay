@@ -9,6 +9,9 @@ import {
   type StoredCredentials,
 } from "@/lib/channels/core/credentials";
 import type { ProviderContext } from "@/lib/channels/provider";
+import { checkAccountProperty, claimAccountProperty } from "@/lib/channels/accounts";
+import { assertProviderLicensed, isProviderLicensed, licensedChannelAddons } from "@/lib/channels/licence";
+import { getProviderInfo } from "@/lib/channels/providers/info";
 import { getProvider, isConnectableProvider } from "@/lib/channels/providers/registry";
 import { assertChannelCapacity } from "@/lib/license";
 import { ForbiddenError } from "@/lib/scope";
@@ -124,6 +127,9 @@ export type PublicConnection = {
   name: string;
   status: string;
   hasCredentials: boolean;
+  /** Runs on Uppsolut's own account: it has no credentials, webhook URL or hotel id of its own to
+   *  change, and only the Osta console may disconnect it. */
+  platformAccount: boolean;
   lastTokenRefreshAt: string | null;
   lastHealthCheckAt: string | null;
   lastError: string | null;
@@ -156,6 +162,7 @@ export function toPublicConnection(c: ChannelConnection): PublicConnection {
     name: c.name,
     status: c.status,
     hasCredentials: hasCredentials(c),
+    platformAccount: !!c.accountId,
     lastTokenRefreshAt: c.lastTokenRefreshAt?.toISOString() ?? null,
     lastHealthCheckAt: c.lastHealthCheckAt?.toISOString() ?? null,
     lastError: c.lastError,
@@ -174,9 +181,15 @@ export function toPublicConnection(c: ChannelConnection): PublicConnection {
 }
 
 /** The property's own connection, or null when Uppsolut has not connected it yet. */
-export async function getPropertyConnection(propertyId: string): Promise<PublicConnection | null> {
+export async function getPropertyConnection(propertyId: string): Promise<(PublicConnection & { blockedByLicence: boolean }) | null> {
   const row = await prisma.channelConnection.findUnique({ where: { propertyId } });
-  return row ? toPublicConnection(row) : null;
+  return row ? { ...toPublicConnection(row), blockedByLicence: !(await isProviderLicensed(row.enterpriseId, row.provider)) } : null;
+}
+
+/** For the customer's own Hub: refuse to change what belongs to Uppsolut's account. Pointing such a
+ *  connection at another hotel id would open another customer's hotel. */
+export function assertOwnAccount(connection: { accountId: string | null }) {
+  if (connection.accountId) throw new ForbiddenError("This connection runs on Uppsolut's account. Contact Uppsolut to change it");
 }
 
 // The Osta console's cross-tenant shape: a PublicConnection plus which enterprise owns
@@ -185,6 +198,7 @@ export type PlatformConnection = PublicConnection & {
   managedBy: typeof MANAGED_BY.OSTA;
   enterprise: { id: string; name: string; slug: string };
   property: { id: string; name: string; code: string };
+  blockedByLicence: boolean;
   /** The channel-manager property id linked when the connection was created. */
   externalPropertyId: string | null;
 };
@@ -220,11 +234,17 @@ export async function listAllConnections(): Promise<(PlatformConnection | Restri
     },
     orderBy: [{ enterprise: { name: "asc" } }, { property: { name: "asc" } }],
   });
+  const licensed = await licensedChannelAddons();
+  const blocked = (r: { enterpriseId: string; provider: string }) => {
+    const { addonModule } = getProviderInfo(r.provider);
+    return !!addonModule && !licensed.has(`${r.enterpriseId}|${addonModule}`);
+  };
   return rows.map((r): PlatformConnection | RestrictedPlatformConnection =>
     r.managedBy === MANAGED_BY.OSTA
       ? {
           ...toPublicConnection(r),
           managedBy: MANAGED_BY.OSTA,
+          blockedByLicence: blocked(r),
           enterprise: r.enterprise,
           property: r.property,
           externalPropertyId: r.propertyLinks[0]?.externalPropertyId ?? null,
@@ -259,7 +279,8 @@ export async function createConnection(params: {
   /** That property's id in the channel manager (e.g. Beds24 propertyId), linked in the same step. */
   externalPropertyId: string;
   name: string;
-  /** The vendor's setup fields, e.g. `{ inviteCode }`. */
+  /** The vendor's setup fields, e.g. `{ inviteCode }`. Ignored for a vendor that runs on
+   *  Uppsolut's account, whose key is set up once (accounts.ts). */
   setup: Record<string, string>;
   /** Which channel manager this connection talks to. Always chosen by the caller: there is
    *  no default, so adding or removing a vendor can never change what an omission means. */
@@ -270,6 +291,10 @@ export async function createConnection(params: {
   const { propertyId, externalPropertyId, name, setup, provider: providerId, managedBy = MANAGED_BY.ENTERPRISE } = params;
   if (!isConnectableProvider(providerId)) throw new ForbiddenError("Choose a supported channel manager");
   const provider = getProvider(providerId);
+  const { platformAccountOnly } = getProviderInfo(providerId);
+  if (platformAccountOnly && managedBy !== MANAGED_BY.OSTA) {
+    throw new ForbiddenError(`${provider.displayName} is connected by Uppsolut. Contact Uppsolut to connect this property`);
+  }
 
   // Everything that could refuse the connection is checked BEFORE the invite code is
   // exchanged — invite codes are single-use, so refusing afterwards would strand it.
@@ -280,6 +305,7 @@ export async function createConnection(params: {
   // STANDARD only — a connection on the INTERNAL (Osta) enterprise could only be a mistake.
   if (!property || property.enterprise.type !== "STANDARD") throw new ForbiddenError("Property not found");
   const enterpriseId = property.enterpriseId;
+  await assertProviderLicensed(enterpriseId, providerId);
   if (await prisma.channelConnection.findUnique({ where: { propertyId }, select: { id: true } })) {
     throw new ForbiddenError("This property already has a channel-manager connection");
   }
@@ -300,36 +326,37 @@ export async function createConnection(params: {
   // would otherwise be silently lost for having arrived one step too early.
   const setupLogIds: string[] = [];
   let setupRateLimit: RateLimitInfo | null = null;
-  const credentials = await provider.connect(
-    setup,
-    makeLogSink({
-      enterpriseId,
-      propertyId,
-      connectionName: name,
-      onWrite: (id) => setupLogIds.push(id),
-      onRateLimit: (info) => {
-        setupRateLimit = info;
-      },
-    })
-  );
+  const setupSink = makeLogSink({
+    enterpriseId,
+    propertyId,
+    connectionName: name,
+    onWrite: (id) => setupLogIds.push(id),
+    onRateLimit: (info) => {
+      setupRateLimit = info;
+    },
+  });
+  const auth = platformAccountOnly
+    ? await checkAccountProperty({ provider: providerId, externalPropertyId, propertyId }, setupSink)
+    : credentialColumns(await provider.connect(setup, setupSink));
   const now = new Date();
 
   // The connection and its property link land together: a connection is always its
   // property's, and the property's Hub mapping starts from this link.
-  const created = await prisma.channelConnection.create({
-    data: {
+  const created = await prisma.$transaction(async (tx) => {
+    if ("accountId" in auth) await claimAccountProperty(tx, { accountId: auth.accountId, externalPropertyId });
+    return tx.channelConnection.create({ data: {
       enterpriseId,
       propertyId,
       propertyLinks: { create: { propertyId, externalPropertyId, syncEnabled: false } },
       provider: provider.id,
       managedBy,
       name,
-      ...credentialColumns(credentials),
+      ...auth,
       lastTokenRefreshAt: now,
       status: CONNECTION_STATUS.CONNECTED,
       lastHealthCheckAt: now,
       lastError: null,
-    },
+    } });
   });
 
   // Adopt the setup entries now that there is a connection to attach them to. Best-effort:
@@ -489,6 +516,16 @@ export async function reauthorizeConnection(connectionId: string, setup: Record<
     },
   });
   return toPublicConnection(updated);
+}
+
+/** Correct the hotel's id at the channel manager. The caller has checked who may do this. */
+export async function setExternalPropertyId(connection: Pick<ChannelConnection, "propertyId" | "provider" | "accountId">, externalPropertyId: string): Promise<void> {
+  const { propertyId, provider, accountId } = connection;
+  if (accountId) await checkAccountProperty({ provider, externalPropertyId, propertyId });
+  await prisma.$transaction(async (tx) => {
+    if (accountId) await claimAccountProperty(tx, { accountId, externalPropertyId, exceptPropertyId: propertyId });
+    await tx.channelPropertyLink.update({ where: { propertyId }, data: { externalPropertyId } });
+  });
 }
 
 /**

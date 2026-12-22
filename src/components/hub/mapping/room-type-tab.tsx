@@ -4,7 +4,7 @@ import { Badge } from "@/components/ui/badge"
 import { StatusBadge } from "@/components/ui/status-badge"
 import { Switch } from "@/components/ui/switch"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { MappingInput } from "@/components/hub/mapping/mapping-input"
+import { MappingField } from "@/components/hub/mapping/mapping-field"
 import { MobileCard, MobileCardList } from "@/components/ui/mobile-card"
 
 export type RoomTypeMap = {
@@ -21,16 +21,21 @@ export type RoomTypeMap = {
 // (see computeReadiness in src/lib/channels/sharing.ts).
 export function RoomTypeTab({
   providerName,
+  catalogRooms,
   roomTypes,
   canManage,
   onPatch,
 }: {
   /** The connected channel manager's name, for the id fields. */
   providerName: string
+  /** Its own rooms to pick from, or null to type ids. */
+  catalogRooms: { id: string; name: string }[] | null
   roomTypes: RoomTypeMap[]
   canManage: boolean
   onPatch: (payload: Record<string, unknown>, successMessage?: string) => Promise<boolean>
 }) {
+  const options = catalogRooms?.map((r) => ({ label: r.name, value: r.id, keywords: r.id })) ?? null
+
   return (
     <>
       {/* Phone view — the mapping input and share toggle both need their own row width
@@ -58,10 +63,10 @@ export function RoomTypeTab({
               </>
             }
           >
-            <MappingInput
+            <MappingField
               value={rt.externalRoomId ?? ""}
               disabled={!canManage}
-              placeholder={`${providerName} room ID`}
+              placeholder={`${providerName} room ID`} options={options}
               onSave={(v) => onPatch({ roomTypeId: rt.roomTypeId, externalRoomId: v }, "Mapping saved")}
             />
           </MobileCard>
@@ -90,10 +95,10 @@ export function RoomTypeTab({
                   )}
                 </TableCell>
                 <TableCell>
-                  <MappingInput
+                  <MappingField
                     value={rt.externalRoomId ?? ""}
                     disabled={!canManage}
-                    placeholder={`${providerName} room ID`}
+                    placeholder={`${providerName} room ID`} options={options}
                     onSave={(v) => onPatch({ roomTypeId: rt.roomTypeId, externalRoomId: v }, "Mapping saved")}
                   />
                 </TableCell>

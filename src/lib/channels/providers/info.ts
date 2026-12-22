@@ -1,3 +1,4 @@
+import type { ServiceAddon } from "@/lib/modules";
 import { beds24Info } from "@/lib/channels/providers/beds24/info";
 import { zimmerStackInfo } from "@/lib/channels/providers/zimmerstack/info";
 
@@ -23,6 +24,13 @@ export type ProviderInfo = {
   propertyIdHelp: string;
   /** What to ask for when connecting; the values go to the provider's connect(). */
   setupFields: readonly SetupField[];
+  /** Runs only on Uppsolut's own account (accounts.ts): `setupFields` then set that account up, and
+   *  customers cannot connect themselves. */
+  platformAccountOnly: boolean;
+  /** The paid add-on an enterprise needs for it (licence.ts). Absent: open to everyone. */
+  addonModule?: ServiceAddon;
+  /** SIGNATURE vendors: what their webhook secret looks like. */
+  webhookSecretPattern?: { regex: RegExp; message: string };
   /** Where the operator gets the invite code. */
   inviteCodeHelp: string;
   /** Finishes "Copy this now and …". */
@@ -34,6 +42,9 @@ export type ProviderInfo = {
 
 /** Channel managers a property can be connected to. */
 export const ACTIVE_PROVIDER_INFO: readonly ProviderInfo[] = [beds24Info, zimmerStackInfo];
+
+/** Those a customer may connect to an account of their own, from their Hub. */
+export const SELF_SERVICE_PROVIDER_INFO = ACTIVE_PROVIDER_INFO.filter((p) => !p.platformAccountOnly);
 
 /** Removed channel managers: keep `{ id, displayName }` here when a provider folder is
  *  deleted, so its history still shows its name (CHANNEL_PROVIDERS_PLAN.md, "Removing a
@@ -48,6 +59,7 @@ function retiredInfo(id: string, displayName: string): ProviderInfo {
     propertyIdExample: "",
     propertyIdHelp: "",
     setupFields: [],
+    platformAccountOnly: false,
     inviteCodeHelp: "",
     webhookHelp: `paste it into ${displayName}`,
     rateIdColumn: "Channel rate ID",

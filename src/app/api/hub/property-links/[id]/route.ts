@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
-import { requireSession, toErrorResponse } from "@/lib/scope";
+import { requireSession } from "@/lib/scope";
 import { authorizeLink } from "@/lib/channels/hub-access";
+import { assertLiveIfNeeded } from "@/lib/channels/go-live";
+import { channelErrorResponse } from "@/lib/channels/http";
 import { logActivity } from "@/lib/activity-log";
 import {
   setRoomTypeMapping,
@@ -47,6 +49,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       // setSyncEnabled refuses to turn sharing ON while anything required is unmapped —
       // that ForbiddenError becomes a 403 with the real reason, which is what the operator
       // needs to see.
+      if (body.syncEnabled) await assertLiveIfNeeded(ctx.enterpriseId, id);
       await setSyncEnabled({ enterpriseId: ctx.enterpriseId, linkId: id, enabled: body.syncEnabled });
       await logActivity({
         ctx,
@@ -67,8 +70,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
         { status: 409 }
       );
     }
-    const { status, body } = toErrorResponse(error);
-    return NextResponse.json(body, { status });
+    return channelErrorResponse(error);
   }
 }
 
