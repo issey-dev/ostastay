@@ -93,7 +93,7 @@ describe("Beds24 rate-limit handling", () => {
       { "X-FiveMinCreditLimit": "300", "X-FiveMinCreditLimit-Remaining": "287", "X-FiveMinCreditLimit-ResetsIn": "120" }
     );
 
-    const created = await createConnection({ ...(await channelTarget(enterpriseId)), name: `RL Capture ${Date.now()}`, inviteCode: "x" });
+    const created = await createConnection({ ...(await channelTarget(enterpriseId)), name: `RL Capture ${Date.now()}`, setup: { inviteCode: "x" } });
 
     const row = await prisma.channelConnection.findUnique({ where: { id: created.id } });
     expect(row?.rateLimitTotal).toBe(300);
@@ -107,7 +107,7 @@ describe("Beds24 rate-limit handling", () => {
   it("leaves the rate-limit fields untouched when the response carries no such headers", async () => {
     stubBeds24WithHeaders({ refreshToken: "r2", token: "a2", expiresIn: 86400 }, null);
 
-    const created = await createConnection({ ...(await channelTarget(enterpriseId)), name: `RL Absent ${Date.now()}`, inviteCode: "y" });
+    const created = await createConnection({ ...(await channelTarget(enterpriseId)), name: `RL Absent ${Date.now()}`, setup: { inviteCode: "y" } });
 
     const row = await prisma.channelConnection.findUnique({ where: { id: created.id } });
     expect(row?.rateLimitTotal).toBeNull();
@@ -136,7 +136,7 @@ describe("Beds24 rate-limit handling", () => {
   describe("setRateLimitPauseThreshold", () => {
     it("rejects a negative or non-integer threshold", async () => {
       stubBeds24WithHeaders({ refreshToken: "r3", token: "a3", expiresIn: 86400 }, null);
-      const created = await createConnection({ ...(await channelTarget(enterpriseId)), name: `RL Validate ${Date.now()}`, inviteCode: "z" });
+      const created = await createConnection({ ...(await channelTarget(enterpriseId)), name: `RL Validate ${Date.now()}`, setup: { inviteCode: "z" } });
 
       await expect(setRateLimitPauseThreshold(created.id, -1)).rejects.toThrow();
       await expect(setRateLimitPauseThreshold(created.id, 2.5)).rejects.toThrow();
@@ -144,7 +144,7 @@ describe("Beds24 rate-limit handling", () => {
 
     it("saves a valid threshold and clears it back to null", async () => {
       stubBeds24WithHeaders({ refreshToken: "r4", token: "a4", expiresIn: 86400 }, null);
-      const created = await createConnection({ ...(await channelTarget(enterpriseId)), name: `RL Save ${Date.now()}`, inviteCode: "w" });
+      const created = await createConnection({ ...(await channelTarget(enterpriseId)), name: `RL Save ${Date.now()}`, setup: { inviteCode: "w" } });
 
       const saved = await setRateLimitPauseThreshold(created.id, 25);
       expect(saved.rateLimitPauseThreshold).toBe(25);
@@ -156,7 +156,7 @@ describe("Beds24 rate-limit handling", () => {
 
   it("the Hub sets its own self-throttle floor — the credit pool is the enterprise's own Beds24 account", async () => {
     stubBeds24WithHeaders({ refreshToken: "r5", token: "a5", expiresIn: 86400 }, null);
-    const created = await createConnection({ ...(await channelTarget(enterpriseId)), name: `RL Route ${Date.now()}`, inviteCode: "v" });
+    const created = await createConnection({ ...(await channelTarget(enterpriseId)), name: `RL Route ${Date.now()}`, setup: { inviteCode: "v" } });
 
     cookieJar.clear();
     await createSession(adminId);

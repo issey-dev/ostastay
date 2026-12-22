@@ -29,7 +29,7 @@ describe("connections name their channel manager", () => {
     vi.stubGlobal("fetch", fetchSpy);
     const target = await channelTarget(enterpriseId);
     for (const provider of ["", "OLDCM"]) {
-      await expect(createConnection({ ...target, provider, name: "X", inviteCode: "x" })).rejects.toThrow(/supported channel manager/);
+      await expect(createConnection({ ...target, provider, name: "X", setup: { inviteCode: "x" } })).rejects.toThrow(/supported channel manager/);
     }
     expect(fetchSpy).not.toHaveBeenCalled();
   });

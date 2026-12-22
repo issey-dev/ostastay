@@ -153,6 +153,8 @@ export function AvailabilityPreview({
       }
       if (data.status === "PUSHED") {
         toast.success(`Sent ${data.roomTypeCount} room type(s), ${data.nightCount} nights`)
+      } else if (data.status === "SENT") {
+        toast.success(`Sent ${data.roomTypeCount} room type(s), ${data.nightCount} nights. ${data.reason}`)
       } else {
         // SKIPPED and FAILED both arrive as 200 — the request succeeded, the push did not.
         toast.error(data.reason ?? `Not sent (${data.status})`)

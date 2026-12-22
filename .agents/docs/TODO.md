@@ -175,6 +175,9 @@ checks and the quote.
 
 ### Channel manager
 
+- [ ] 2026-12-22: drop `refreshToken`, `accessToken` and `accessTokenExpiresAt` from
+  `ChannelConnection` one release after Phase 2 (check first: CHANNEL_PROVIDERS_PLAN.md, "Phase 2
+  as built").
 - [ ] After deploying 9.13.0, run the card-data scrub on production once (dry run, then `--apply`;
   commands in DEPLOY.md, "Removing card data from channel bookings") to strip card data from
   channel bookings and logs stored before the no-card-data rule.

@@ -241,8 +241,8 @@ describe("Background job runner", () => {
 
   it("keep-alive refreshes only connections actually due, leaving fresh ones alone", async () => {
     stubBeds24({ refreshToken: "r", token: "a", expiresIn: 86400 });
-    const fresh = await createConnection({ ...(await channelTarget(enterpriseId)), name: `Fresh ${Date.now()}`, inviteCode: "x" });
-    const stale = await createConnection({ ...(await channelTarget(enterpriseId)), name: `Stale ${Date.now()}`, inviteCode: "y" });
+    const fresh = await createConnection({ ...(await channelTarget(enterpriseId)), name: `Fresh ${Date.now()}`, setup: { inviteCode: "x" } });
+    const stale = await createConnection({ ...(await channelTarget(enterpriseId)), name: `Stale ${Date.now()}`, setup: { inviteCode: "y" } });
 
     // Age one past the keep-alive threshold.
     await prisma.channelConnection.update({
@@ -266,7 +266,7 @@ describe("Background job runner", () => {
 
   it("keep-alive keeps going when one connection's credentials are dead", async () => {
     stubBeds24({ refreshToken: "r", token: "a", expiresIn: 86400 });
-    const dead = await createConnection({ ...(await channelTarget(enterpriseId)), name: `Dead ${Date.now()}`, inviteCode: "z" });
+    const dead = await createConnection({ ...(await channelTarget(enterpriseId)), name: `Dead ${Date.now()}`, setup: { inviteCode: "z" } });
     await prisma.channelConnection.update({
       where: { id: dead.id },
       data: { lastTokenRefreshAt: new Date(Date.now() - 28 * DAY_MS) },

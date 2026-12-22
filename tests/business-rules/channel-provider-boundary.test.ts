@@ -50,15 +50,16 @@ describe("a channel manager that is no longer supported", () => {
     expect(gone.displayName).toBe("OLDCM");
     expect(getProviderInfo("OLDCM").retired).toBe(true);
     expect(isConnectableProvider("OLDCM")).toBe(false);
-    expect(gone.daysUntilRefreshTokenExpiry(new Date())).toBeNull();
-    expect(gone.needsKeepAlive(null)).toBe(false);
+    expect(gone.credentialHealth(null)).toBeNull();
   });
 
   it("refuses every action", async () => {
-    await expect(gone.exchangeInviteCode("x")).rejects.toThrow(RETIRED_MESSAGE);
-    await expect(gone.refreshAccessToken("x")).rejects.toThrow(RETIRED_MESSAGE);
-    await expect(gone.pushAvailability("x", {})).rejects.toThrow(RETIRED_MESSAGE);
-    await expect(gone.fetchRecentBookings("x", new Date())).rejects.toThrow(RETIRED_MESSAGE);
+    const ctx = { connectionId: "c", externalPropertyId: null, auth: "x" };
+    await expect(gone.connect({})).rejects.toThrow(RETIRED_MESSAGE);
+    await expect(gone.authorize({})).rejects.toThrow(RETIRED_MESSAGE);
+    await expect(gone.checkCredentials({})).rejects.toThrow(RETIRED_MESSAGE);
+    await expect(gone.push({}, ctx)).rejects.toThrow(RETIRED_MESSAGE);
+    await expect(gone.fetchRecentBookings(new Date(), ctx)).rejects.toThrow(RETIRED_MESSAGE);
     expect(() => gone.parseBooking({})).toThrow(RETIRED_MESSAGE);
   });
 

@@ -1,7 +1,8 @@
 import { prisma } from "@/lib/db";
 import { ForbiddenError } from "@/lib/scope";
 import { hasCredentials } from "@/lib/channels/core/credentials";
-import { getValidAccessToken, makeLogSink, isRateLimitPaused } from "@/lib/channels/connection";
+import { getProviderContext, isRateLimitPaused } from "@/lib/channels/connection";
+import { recordPushOutcome } from "@/lib/channels/push-batches";
 import { computeChannelAvailability, resolveWindow } from "@/lib/channels/sync";
 import { getProvider } from "@/lib/channels/providers/registry";
 import { RETIRED_MESSAGE } from "@/lib/channels/providers/retired";
@@ -20,7 +21,9 @@ export const PUSH_WINDOW_DAYS = 365;
 export type PushResult = {
   linkId: string;
   propertyName: string;
-  status: "PUSHED" | "DRY_RUN" | "SKIPPED" | "FAILED";
+  /** SENT: accepted, but the vendor confirms later (push-batches.ts). PARTIAL: some values were
+   *  refused. PUSHED: confirmed in full. */
+  status: "PUSHED" | "SENT" | "PARTIAL" | "DRY_RUN" | "SKIPPED" | "FAILED";
   reason?: string;
   roomTypeCount: number;
   nightCount: number;
@@ -63,6 +66,8 @@ export async function pushAvailabilityForLink(opts: {
           id: true,
           enterpriseId: true,
           name: true,
+          accountId: true,
+          credentials: true,
           refreshToken: true,
           provider: true,
           rateLimitPauseThreshold: true,
@@ -121,23 +126,20 @@ export async function pushAvailabilityForLink(opts: {
     return { ...base, status: "DRY_RUN", roomTypeCount, nightCount, payload };
   }
 
-  const sink = makeLogSink({
-    enterpriseId,
-    propertyId: link.propertyId,
-    connectionName: link.connection.name,
-    connectionId: link.connection.id,
-  });
-
   try {
-    // getValidAccessToken re-mints from the refresh token when needed, and doing so also
-    // resets the provider's idle clock — so a property that is actively syncing keeps its
-    // own credentials alive without the keep-alive job having to.
-    const accessToken = await getValidAccessToken(link.connection.id);
-    await provider.pushAvailability(accessToken, payload, sink);
-    return { ...base, status: "PUSHED", roomTypeCount, nightCount };
+    // Renews the credentials when needed, which also resets the provider's idle clock — so a
+    // property that is actively syncing keeps its own credentials alive without the keep-alive
+    // job having to.
+    const outcome = await provider.push(payload, await getProviderContext(link.connection.id));
+    if (outcome.state === "CONFIRMED") return { ...base, status: "PUSHED", roomTypeCount, nightCount };
+
+    await recordPushOutcome(link.connection.id, outcome);
+    return outcome.state === "PENDING"
+      ? { ...base, status: "SENT", reason: `Waiting for ${provider.displayName} to confirm`, roomTypeCount, nightCount }
+      : { ...base, status: "PARTIAL", reason: `${provider.displayName} refused some values: ${outcome.refused}`, roomTypeCount, nightCount };
   } catch (e) {
     // Never rethrows: a push failure for one property must not abort a job sweeping the
-    // rest, and the exchange log already carries the detail. pushAvailability's own sink
+    // rest, and the exchange log already carries the detail. The provider's own log sink
     // has recorded the failed exchange before this point.
     return { ...base, status: "FAILED", reason: provider.toConnectionError(e), roomTypeCount, nightCount };
   }

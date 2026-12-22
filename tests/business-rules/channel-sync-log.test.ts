@@ -155,7 +155,7 @@ describe("Channel sync log", () => {
     const created = await createConnection({
       ...(await channelTarget(enterpriseId)),
       name: `Logged ${Date.now()}`,
-      inviteCode: INVITE,
+      setup: { inviteCode: INVITE },
     });
 
     const rows = await prisma.channelSyncLog.findMany({ where: { enterpriseId } });
@@ -182,7 +182,7 @@ describe("Channel sync log", () => {
     stubBeds24({ error: "Token not valid" }, false, 401);
 
     await expect(
-      createConnection({ ...(await channelTarget(enterpriseId)), name: "Doomed", inviteCode: "bad-code" })
+      createConnection({ ...(await channelTarget(enterpriseId)), name: "Doomed", setup: { inviteCode: "bad-code" } })
     ).rejects.toThrow();
 
     const rows = await prisma.channelSyncLog.findMany({
@@ -201,7 +201,7 @@ describe("Channel sync log", () => {
 
   it("logs survive deletion of the connection they belong to", async () => {
     stubBeds24({ refreshToken: "r", token: "a", expiresIn: 86400 });
-    const conn = await createConnection({ ...(await channelTarget(enterpriseId)), name: `Ephemeral ${Date.now()}`, inviteCode: "x" });
+    const conn = await createConnection({ ...(await channelTarget(enterpriseId)), name: `Ephemeral ${Date.now()}`, setup: { inviteCode: "x" } });
 
     const before = await prisma.channelSyncLog.count({ where: { connectionId: conn.id } });
     expect(before).toBeGreaterThan(0);
@@ -221,7 +221,7 @@ describe("Channel sync log", () => {
 
   it("filters by outcome and scopes to the caller's enterprise", async () => {
     stubBeds24({ refreshToken: "r", token: "a", expiresIn: 86400 });
-    const conn = await createConnection({ ...(await channelTarget(enterpriseId)), name: `Filter ${Date.now()}`, inviteCode: "x" });
+    const conn = await createConnection({ ...(await channelTarget(enterpriseId)), name: `Filter ${Date.now()}`, setup: { inviteCode: "x" } });
     stubBeds24({ error: "nope" }, false, 401);
     await testConnection(conn.id);
 

@@ -1,4 +1,5 @@
 import type { ChannelLogSink, ParsedBooking } from "@/lib/channels/core/types";
+import type { StoredCredentials } from "@/lib/channels/core/credentials";
 import type { ChannelAvailabilityPlan } from "@/lib/channels/sync";
 
 // The seam between the Hub/sync engine and any one channel manager's actual wire format.
@@ -12,24 +13,67 @@ import type { ChannelAvailabilityPlan } from "@/lib/channels/sync";
 // A connection's `provider` column (ChannelConnection.provider, already on the schema) is
 // what makes the choice per-connection rather than global.
 
-export type ProviderTokenPair = {
-  refreshToken: string;
-  accessToken: string;
-  /** Absolute expiry, derived from whatever relative lifetime the provider's API reports. */
-  accessTokenExpiresAt: Date;
+/** What a vendor can do and how it behaves. The engine and screens branch on these, never on
+ *  which vendor it is (CHANNEL_PROVIDERS_PLAN.md, principle 2). */
+export type ProviderCapabilities = {
+  auth: "REFRESH_TOKEN" | "API_KEY";
+  /** One platform credential can serve many properties (ChannelProviderAccount). */
+  partnerAccount: boolean;
+  /** IMMEDIATE: the push result is final. DEFERRED: push returns a reference to check later. */
+  pushConfirmation: "IMMEDIATE" | "DEFERRED";
+  /** PER_PLAN_AND_ROOM_TYPE: an external rate plan belongs to one room type, so each of our
+   *  plans maps to one external rate per room type. */
+  rateMapping: "PER_PLAN" | "PER_PLAN_AND_ROOM_TYPE";
+  /** Stay rules this provider sends. */
+  restrictions: readonly ("STOP_SELL" | "MIN_STAY" | "MAX_STAY" | "CLOSED_TO_ARRIVAL" | "CLOSED_TO_DEPARTURE")[];
+  /** The vendor lists its rooms and rates, so mapping can offer a picker. */
+  catalog: boolean;
+  webhookAuth: "URL_TOKEN" | "SIGNATURE";
+  /** Carries the hotel's own website bookings too. */
+  directBookings: boolean;
+  /** PULL: the vendor calls us to read availability and rates. */
+  syncDirection: "PUSH" | "PULL";
+  /** The vendor re-sends a booking until we confirm receipt. */
+  bookingAck: boolean;
+  /** UNIT: every room is its own listing. */
+  inventoryModel: "ROOM_TYPE" | "UNIT";
+  pricingModel: "PER_ROOM" | "PER_OCCUPANCY";
+  /** Bookings can include card details. Never stored either way (core/card-data.ts). */
+  sendsCardData: boolean;
 };
 
-export type ProviderAccessToken = {
-  accessToken: string;
-  accessTokenExpiresAt: Date;
+/** What a provider needs to make one call for one connection. */
+export type ProviderContext = {
+  connectionId: string;
+  externalPropertyId: string | null;
+  /** The usable token or key, as returned by authorize(). */
+  auth: string;
+  sink?: ChannelLogSink;
 };
+
+/** `refreshed` is present when the vendor issued new credentials, which must then be stored. */
+export type AuthorizeResult = { auth: string; refreshed?: StoredCredentials };
 
 export type AvailabilityPayload = {
-  /** The exact wire-format body — provider-specific shape, opaque to every caller. */
+  /** The exact wire-format body: provider-specific shape, opaque to every caller. */
   payload: unknown;
   roomTypeCount: number;
   nightCount: number;
 };
+
+/** How a push ended. A push that failed outright throws instead. */
+export type PushOutcome =
+  | { state: "CONFIRMED" }
+  /** Accepted but not applied yet: `ref` is what checkPush() asks about. */
+  | { state: "PENDING"; ref: string }
+  /** Applied except for some values. `refused` says which, in plain words. */
+  | { state: "PARTIAL"; refused: string };
+
+export type PushCheck =
+  | { state: "PENDING" }
+  | { state: "LANDED" }
+  | { state: "PARTIAL"; refused: string }
+  | { state: "FAILED"; reason: string };
 
 export interface ChannelProvider {
   /** Stored on ChannelConnection.provider. Must match a PROVIDERS entry in registry.ts. */
@@ -37,31 +81,46 @@ export interface ChannelProvider {
   readonly displayName: string;
   /** True for a stand-in whose vendor code was removed: history displays, actions refuse. */
   readonly retired: boolean;
-  /** How long an unused refresh token survives before the provider kills it. */
-  readonly refreshTokenIdleDays: number;
+  readonly capabilities: ProviderCapabilities;
   /** Short UI hint for what a rate-plan mapping's external id actually means to this provider. */
   readonly rateIdLabel: string;
 
   // --- Auth ---
-  exchangeInviteCode(code: string, sink?: ChannelLogSink): Promise<ProviderTokenPair>;
-  refreshAccessToken(refreshToken: string, sink?: ChannelLogSink): Promise<ProviderAccessToken>;
-  isAccessTokenStale(expiresAt: Date | null | undefined): boolean;
-  daysUntilRefreshTokenExpiry(lastTokenRefreshAt: Date | null | undefined): number | null;
-  needsKeepAlive(lastTokenRefreshAt: Date | null | undefined): boolean;
+  /** Turn what the operator typed (the fields in info.ts `setupFields`) into credentials to
+   *  store, proving they work. Throws when the vendor refuses them. */
+  connect(input: Record<string, string>, sink?: ChannelLogSink): Promise<StoredCredentials>;
+  /** A token or key usable right now, renewing it first when needed. */
+  authorize(creds: StoredCredentials, sink?: ChannelLogSink): Promise<AuthorizeResult>;
+  /** Prove the credentials still work with a real call. Throws when they do not. */
+  checkCredentials(creds: StoredCredentials, sink?: ChannelLogSink): Promise<AuthorizeResult>;
+  /** Null for credentials that do not lapse from disuse. */
+  credentialHealth(lastRefreshedAt: Date | null | undefined): CredentialHealth | null;
   /** Turn a thrown error into a short operator-readable reason. Never echoes raw response bodies. */
   toConnectionError(e: unknown): string;
 
   // --- Outbound: availability + rates ---
   /** Build the exact body this provider expects from a provider-agnostic availability plan. */
   buildAvailabilityPayload(plan: ChannelAvailabilityPlan): AvailabilityPayload;
-  pushAvailability(accessToken: string, payload: unknown, sink?: ChannelLogSink): Promise<void>;
+  push(payload: unknown, ctx: ProviderContext): Promise<PushOutcome>;
+  /** Required when capabilities.pushConfirmation is DEFERRED. */
+  checkPush?(ref: string, ctx: ProviderContext): Promise<PushCheck>;
   /** Is this a usable value for a rate plan's external-id mapping (e.g. Beds24's price1..16 slots)? */
   isValidRateId(value: string): boolean;
 
   // --- Inbound: bookings ---
-  fetchRecentBookings(accessToken: string, since: Date, sink?: ChannelLogSink): Promise<unknown>;
+  fetchRecentBookings(since: Date, ctx: ProviderContext): Promise<unknown>;
   /** Pull the booking list out of whatever envelope this provider's webhook/poll response uses. */
   extractBookings(payload: unknown): unknown[];
   parseBooking(raw: unknown): ParsedBooking;
   isCancelledStatus(status: string | null): boolean;
 }
+
+/** For credentials that die when unused. */
+export type CredentialHealth = {
+  /** How long the vendor keeps unused credentials alive. */
+  idleDays: number;
+  /** Null before the first use. Negative once the window has passed. */
+  expiresInDays: number | null;
+  /** Use them now, well inside the window. */
+  needsKeepAlive: boolean;
+};

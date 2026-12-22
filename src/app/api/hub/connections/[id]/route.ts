@@ -11,6 +11,7 @@ import {
 } from "@/lib/channels/connection";
 import { ChannelAuthError, ChannelApiError } from "@/lib/channels/core/errors";
 import { getProvider } from "@/lib/channels/providers/registry";
+import { readSetupInput } from "@/lib/channels/providers/info";
 
 // Per-connection management from the property's own Hub. Each enterprise owns its Beds24
 // account (2026-10-14), so its property admins re-authorize, correct and remove the
@@ -82,12 +83,12 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       return NextResponse.json({ connection: await getPropertyConnection(existing.propertyId) });
     }
 
-    const inviteCode = typeof body?.inviteCode === "string" ? body.inviteCode.trim() : "";
-    if (!inviteCode) {
-      return NextResponse.json({ error: "An invite code is required" }, { status: 400 });
+    const input = readSetupInput(existing.provider, body);
+    if (!input.ok) {
+      return NextResponse.json({ error: input.error }, { status: 400 });
     }
 
-    const connection = await reauthorizeConnection(id, inviteCode);
+    const connection = await reauthorizeConnection(id, input.setup);
     await logActivity({
       ctx,
       module: "INTEGRATIONS",
