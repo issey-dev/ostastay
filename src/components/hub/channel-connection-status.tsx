@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { useForm } from "react-hook-form"
 import * as z from "zod"
@@ -17,6 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { ErrorState } from "@/components/ui/error-state"
 import { useConfirm } from "@/components/providers/confirm-provider"
 import { toast } from "@/lib/toast"
+import { ACTIVE_PROVIDER_INFO, getProviderInfo, type ProviderInfo } from "@/lib/channels/providers/info"
 import { type Connection, ConnectionBadge, RateLimitPanel, PollWindowRow, formatDateTime } from "@/components/hub/connection-shared"
 
 // A property's channel-manager Connection screen. One connection per property
@@ -38,20 +39,26 @@ type PropertyLink = {
   connectionId: string
 }
 
+// The channel manager a new connection is made to, sent explicitly with the form. Only one can
+// be connected today; the picker comes with the second (CHANNEL_PROVIDERS_PLAN.md, Phase 5).
+const CONNECT_TO = ACTIVE_PROVIDER_INFO[0]
+
+function externalPropertyIdField(info: ProviderInfo) {
+  const field = z.string().trim().min(1, `Enter this property's id in ${info.displayName}`)
+  return info.propertyIdPattern ? field.regex(info.propertyIdPattern.regex, info.propertyIdPattern.message) : field
+}
+
 const connectSchema = z.object({
-  externalPropertyId: z.string().trim().min(1, "Enter this property's id in Beds24").regex(/^\d+$/, "The Beds24 property id is a number"),
+  externalPropertyId: externalPropertyIdField(CONNECT_TO),
   name: z.string().trim().min(1, "Give this connection a name").max(60, "Keep the name under 60 characters"),
-  inviteCode: z.string().trim().min(1, "Paste the invite code from Beds24"),
+  inviteCode: z.string().trim().min(1, `Paste the invite code from ${CONNECT_TO.displayName}`),
 })
 type ConnectFormValues = z.infer<typeof connectSchema>
 
-const reauthSchema = z.object({ inviteCode: z.string().trim().min(1, "Paste the new invite code from Beds24") })
+const reauthSchema = z.object({ inviteCode: z.string().trim().min(1, "Paste the new invite code") })
 type ReauthFormValues = z.infer<typeof reauthSchema>
 
-const externalIdSchema = z.object({
-  externalPropertyId: z.string().trim().min(1, "Enter this property's id in Beds24").regex(/^\d+$/, "The Beds24 property id is a number"),
-})
-type ExternalIdFormValues = z.infer<typeof externalIdSchema>
+type ExternalIdFormValues = { externalPropertyId: string }
 
 const SETUP_GUIDE = "/docs/configuration/property/channel-manager-setup"
 
@@ -86,9 +93,11 @@ export function ChannelConnectionStatus({
   const connectForm = useForm<ConnectFormValues>({
     resolver: zodResolver(connectSchema),
     mode: "onChange",
-    defaultValues: { externalPropertyId: "", name: `Beds24 — ${propertyName}`, inviteCode: "" },
+    defaultValues: { externalPropertyId: "", name: `${CONNECT_TO.displayName} — ${propertyName}`, inviteCode: "" },
   })
   const reauthForm = useForm<ReauthFormValues>({ resolver: zodResolver(reauthSchema), mode: "onChange", defaultValues: { inviteCode: "" } })
+  const info = connection ? getProviderInfo(connection.provider) : CONNECT_TO
+  const externalIdSchema = useMemo(() => z.object({ externalPropertyId: externalPropertyIdField(info) }), [info])
   const idForm = useForm<ExternalIdFormValues>({ resolver: zodResolver(externalIdSchema), mode: "onChange", defaultValues: { externalPropertyId: "" } })
 
   const load = useCallback(async () => {
@@ -124,14 +133,14 @@ export function ChannelConnectionStatus({
   }
 
   const handleConnect = async (values: ConnectFormValues) => {
-    const { ok, data } = await send("/api/hub/connections", "POST", { propertyId, ...values })
+    const { ok, data } = await send("/api/hub/connections", "POST", { propertyId, provider: CONNECT_TO.id, ...values })
     if (!ok) {
       toast.error(data.error ?? "Could not connect")
       return
     }
     toast.success(`Connected "${values.name}"`)
     setConnectOpen(false)
-    connectForm.reset({ externalPropertyId: "", name: `Beds24 — ${propertyName}`, inviteCode: "" })
+    connectForm.reset({ externalPropertyId: "", name: `${CONNECT_TO.displayName} — ${propertyName}`, inviteCode: "" })
     await load()
   }
 
@@ -155,7 +164,7 @@ export function ChannelConnectionStatus({
       toast.error(data.error ?? "Could not save")
       return
     }
-    toast.success("Beds24 property id updated")
+    toast.success(`${info.displayName} property id updated`)
     setIdOpen(false)
     await load()
   }
@@ -185,7 +194,7 @@ export function ChannelConnectionStatus({
       const ok = await confirm({
         title: "Replace the webhook URL?",
         description:
-          "The URL currently set in Beds24 stops working immediately. Paste the new URL into Beds24's booking-webhook settings right after — bookings fall back to polling until you do.",
+          `The URL currently set in ${info.displayName} stops working immediately. Paste the new URL into ${info.displayName}'s booking-webhook settings right after — bookings fall back to polling until you do.`,
         confirmLabel: "Replace URL",
         destructive: true,
       })
@@ -263,7 +272,7 @@ export function ChannelConnectionStatus({
     const ok = await confirm({
       title: `Disconnect "${connection.name}"?`,
       description:
-        "The stored credentials, the link to the Beds24 property and the room and rate mapping are deleted, and this property stops sharing availability. Reconnecting needs a new invite code and the mapping done again.",
+        `The stored credentials, the link to the ${info.displayName} property and the room and rate mapping are deleted, and this property stops sharing availability. Reconnecting needs a new invite code and the mapping done again.`,
       confirmLabel: "Disconnect",
       destructive: true,
     })
@@ -286,12 +295,12 @@ export function ChannelConnectionStatus({
         <EmptyState
           icon={ArrowLeftRight}
           title="This property is not connected yet"
-          description="Connect this property to your Beds24 account to share rooms and rates with Booking.com, Expedia, Airbnb, Agoda and other channels, and to receive their bookings. You need an invite code and the property's id from Beds24."
+          description={`Connect this property to your ${CONNECT_TO.displayName} account to share rooms and rates with Booking.com, Expedia, Airbnb, Agoda and other channels, and to receive their bookings. You need an invite code and the property's id from ${CONNECT_TO.displayName}.`}
           action={
             canCreate ? (
               <Button onClick={() => setConnectOpen(true)}>
                 <Plus className="h-4 w-4 mr-2" />
-                Connect to Beds24
+                Connect to {CONNECT_TO.displayName}
               </Button>
             ) : undefined
           }
@@ -301,7 +310,7 @@ export function ChannelConnectionStatus({
           <a className="underline underline-offset-2" href={SETUP_GUIDE} target="_blank" rel="noreferrer">
             step-by-step setup guide
           </a>
-          . If you would rather have Uppsolut connect it through its own Beds24 account, contact Uppsolut.
+          . If you would rather have Uppsolut connect it through its own {CONNECT_TO.displayName} account, contact Uppsolut.
         </p>
         <ConnectDialog
           open={connectOpen}
@@ -325,7 +334,7 @@ export function ChannelConnectionStatus({
                 <ConnectionBadge status={c.status} />
                 {c.hasWebhook ? <Badge variant="secondary">Webhook set</Badge> : <Badge variant="outline">No webhook</Badge>}
               </CardTitle>
-              <CardDescription>{c.provider === "BEDS24" ? "Beds24" : c.provider}</CardDescription>
+              <CardDescription>{info.displayName}</CardDescription>
             </div>
             {canUpdate && (
               <div className="flex shrink-0 flex-wrap justify-end gap-2">
@@ -393,7 +402,7 @@ export function ChannelConnectionStatus({
               {c.daysUntilRefreshTokenExpiry <= 0 ? (
                 <>
                   Credentials have been idle longer than {c.refreshTokenIdleDays} days and no longer work. Re-authorize with a new
-                  invite code from Beds24.
+                  invite code from {info.displayName}.
                 </>
               ) : (
                 <>
@@ -412,7 +421,7 @@ export function ChannelConnectionStatus({
 
           <div className="space-y-2 rounded-md border border-border p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-sm font-medium">Beds24 property</span>
+              <span className="text-sm font-medium">{info.displayName} property</span>
               {canUpdate && link && (
                 <Button
                   variant="ghost"
@@ -427,7 +436,7 @@ export function ChannelConnectionStatus({
               )}
             </div>
             {!link ? (
-              <p className="text-sm text-muted-foreground">Not linked to a Beds24 property yet.</p>
+              <p className="text-sm text-muted-foreground">Not linked to a {info.displayName} property yet.</p>
             ) : (
               <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                 <span className="flex items-center gap-1.5">
@@ -469,7 +478,7 @@ export function ChannelConnectionStatus({
           <DialogHeader>
             <DialogTitle>Re-authorize &ldquo;{c.name}&rdquo;</DialogTitle>
             <DialogDescription>
-              Replaces the stored credentials with a new invite code from Beds24. Use this when the credentials have lapsed — an
+              Replaces the stored credentials with a new invite code from {info.displayName}. Use this when the credentials have lapsed — an
               expired credential cannot be revived by checking again.
             </DialogDescription>
           </DialogHeader>
@@ -504,7 +513,7 @@ export function ChannelConnectionStatus({
       <Dialog open={idOpen} onOpenChange={setIdOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Beds24 property id</DialogTitle>
+            <DialogTitle>{info.displayName} property id</DialogTitle>
             <DialogDescription>Correct the id if it was typed wrongly. Mapping is kept.</DialogDescription>
           </DialogHeader>
           <Form {...idForm}>
@@ -514,7 +523,7 @@ export function ChannelConnectionStatus({
                 name="externalPropertyId"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Beds24 property ID</FormLabel>
+                    <FormLabel>{info.displayName} property ID</FormLabel>
                     <FormControl>
                       <Input autoComplete="off" {...field} />
                     </FormControl>
@@ -545,8 +554,8 @@ export function ChannelConnectionStatus({
           <DialogHeader>
             <DialogTitle>Deep resync</DialogTitle>
             <DialogDescription>
-              Re-reads every booking Beds24 modified in the window below and converts the recovered ones. Safe to repeat —
-              known bookings update in place, never duplicate. Large windows spend more Beds24 API credits.
+              Re-reads every booking {info.displayName} modified in the window below and converts the recovered ones. Safe to repeat —
+              known bookings update in place, never duplicate. Large windows spend more {info.displayName} API credits.
             </DialogDescription>
           </DialogHeader>
           <div className="flex items-center gap-2">
@@ -589,7 +598,7 @@ export function ChannelConnectionStatus({
           <DialogHeader>
             <DialogTitle>Webhook URL</DialogTitle>
             <DialogDescription>
-              Copy this now and paste it into Beds24 (Settings &rarr; Properties &rarr; Access &rarr; Booking webhooks). It is
+              Copy this now and {info.webhookHelp}. It is
               shown only once and cannot be recovered, only replaced.
             </DialogDescription>
           </DialogHeader>
@@ -633,11 +642,8 @@ function ConnectDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Connect to Beds24</DialogTitle>
-          <DialogDescription>
-            In Beds24: Settings &rarr; Apps &amp; Integrations &rarr; API &rarr; Invite codes. Generate a code for this
-            property. An invite code can only be used once.
-          </DialogDescription>
+          <DialogTitle>Connect to {CONNECT_TO.displayName}</DialogTitle>
+          <DialogDescription>{CONNECT_TO.inviteCodeHelp}</DialogDescription>
         </DialogHeader>
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
@@ -659,11 +665,11 @@ function ConnectDialog({
               name="externalPropertyId"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Beds24 property ID</FormLabel>
+                  <FormLabel>{CONNECT_TO.displayName} property ID</FormLabel>
                   <FormControl>
-                    <Input placeholder="e.g. 123456" inputMode="numeric" autoComplete="off" {...field} />
+                    <Input placeholder={CONNECT_TO.propertyIdExample} inputMode="numeric" autoComplete="off" {...field} />
                   </FormControl>
-                  <FormDescription>The number shown for this property in Beds24 (Settings &rarr; Properties).</FormDescription>
+                  <FormDescription>{CONNECT_TO.propertyIdHelp}</FormDescription>
                   <FormMessage />
                 </FormItem>
               )}

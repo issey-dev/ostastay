@@ -10,7 +10,7 @@ const { prisma } = await import("@/lib/db");
 const { stripCardData, maskCardNumbers, CARD_REMOVED } = await import("@/lib/channels/core/card-data");
 const { redactForLog } = await import("@/lib/channels/redact");
 const { ingestBooking } = await import("@/lib/channels/inbound/ingest");
-const { parseBeds24Booking, isCancelledStatus } = await import("@/lib/channels/inbound/parse");
+const { parseBeds24Booking, isCancelledStatus } = await import("@/lib/channels/providers/beds24/parse");
 const { connectProperty, makeChannelProperty } = await import("../helpers/channel");
 
 // DECISIONS.md "Channel bookings never store card details" (2026-11-23).

@@ -10,6 +10,7 @@ import { PropertyReviewActions } from "@/components/osta/property-review-actions
 import { getPropertyFacts } from "@/lib/osta/property-facts"
 import { ago } from "@/lib/osta/format"
 import { PROPERTY_STATUS_LABEL } from "@/lib/osta/labels"
+import { getProviderInfo } from "@/lib/channels/providers/info"
 import { CONNECTION_STATUS, MANAGED_BY } from "@/lib/channels/connection"
 import { addonLabel } from "@/lib/modules"
 import { cn } from "@/lib/utils"
@@ -273,7 +274,7 @@ export default async function OstaPropertyDetailPage({ params }: { params: Promi
                     </p>
                     {ostaRun && (
                       <>
-                        <p className="text-muted-foreground">{conn.name} · {conn.provider} · sync {property.channelLink?.syncEnabled ? "on" : "off"}</p>
+                        <p className="text-muted-foreground">{conn.name} · {getProviderInfo(conn.provider).displayName} · sync {property.channelLink?.syncEnabled ? "on" : "off"}</p>
                         {conn.lastHealthCheckAt && <p className="text-xs text-muted-foreground">Checked {ago(conn.lastHealthCheckAt.toISOString(), nowIso)}</p>}
                         {conn.lastError && <p className="text-xs text-destructive">{conn.lastError}</p>}
                       </>

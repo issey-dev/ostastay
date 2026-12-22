@@ -20,10 +20,13 @@ export type RoomTypeMap = {
 // unmapped active room type is exactly what keeps sharing from being turned on
 // (see computeReadiness in src/lib/channels/sharing.ts).
 export function RoomTypeTab({
+  providerName,
   roomTypes,
   canManage,
   onPatch,
 }: {
+  /** The connected channel manager's name, for the id fields. */
+  providerName: string
   roomTypes: RoomTypeMap[]
   canManage: boolean
   onPatch: (payload: Record<string, unknown>, successMessage?: string) => Promise<boolean>
@@ -58,7 +61,7 @@ export function RoomTypeTab({
             <MappingInput
               value={rt.externalRoomId ?? ""}
               disabled={!canManage}
-              placeholder="Beds24 room ID"
+              placeholder={`${providerName} room ID`}
               onSave={(v) => onPatch({ roomTypeId: rt.roomTypeId, externalRoomId: v }, "Mapping saved")}
             />
           </MobileCard>
@@ -90,7 +93,7 @@ export function RoomTypeTab({
                   <MappingInput
                     value={rt.externalRoomId ?? ""}
                     disabled={!canManage}
-                    placeholder="Beds24 room ID"
+                    placeholder={`${providerName} room ID`}
                     onSave={(v) => onPatch({ roomTypeId: rt.roomTypeId, externalRoomId: v }, "Mapping saved")}
                   />
                 </TableCell>

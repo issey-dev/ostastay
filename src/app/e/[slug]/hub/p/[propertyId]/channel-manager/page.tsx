@@ -10,7 +10,7 @@ export default async function HubPropertyChannelManagerPage({ params }: { params
   const { property, item, canEdit } = await propertyPage(params, "channel-manager")
   return (
     <div className="space-y-6">
-      <HubPageHeader title={item.title} icon={item.icon} scope="property" hint="The exchange between this property and the booking channels: connect to your Beds24 account, then map rooms and rates, and watch inbound bookings and the exchange log." />
+      <HubPageHeader title={item.title} icon={item.icon} scope="property" hint="The exchange between this property and the booking channels: connect to your channel manager, then map rooms and rates, and watch inbound bookings and the exchange log." />
       <ChannelConnectionStatus
         propertyId={property.id}
         propertyName={property.name}

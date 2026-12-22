@@ -1,6 +1,7 @@
-import * as beds24 from "@/lib/channels/beds24";
-import { buildCalendarPayload, countNights, isValidPriceSlot, MAX_PRICE_SLOTS } from "@/lib/channels/payload";
-import { parseBeds24Booking, extractBookings, isCancelledStatus } from "@/lib/channels/inbound/parse";
+import * as beds24 from "./client";
+import { buildCalendarPayload, countNights, isValidPriceSlot, MAX_PRICE_SLOTS } from "./payload";
+import { parseBeds24Booking, extractBookings, isCancelledStatus } from "./parse";
+import { beds24Info } from "./info";
 import type { ChannelProvider } from "@/lib/channels/provider";
 
 // Beds24 implementation of ChannelProvider. Every field here is a thin pass-through to the
@@ -9,8 +10,9 @@ import type { ChannelProvider } from "@/lib/channels/provider";
 // reimplement anything.
 
 export const beds24Provider: ChannelProvider = {
-  id: "BEDS24",
-  displayName: "Beds24",
+  id: beds24Info.id,
+  displayName: beds24Info.displayName,
+  retired: false,
   refreshTokenIdleDays: beds24.REFRESH_TOKEN_IDLE_DAYS,
   rateIdLabel: `Price slot (1–${MAX_PRICE_SLOTS})`,
 

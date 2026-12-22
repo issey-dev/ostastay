@@ -3,7 +3,8 @@ import { requireSession, requirePropertySetup, toErrorResponse } from "@/lib/sco
 import { logActivity } from "@/lib/activity-log";
 import { authorizePropertyParam } from "@/lib/channels/hub-access";
 import { getPropertyConnection, createConnection } from "@/lib/channels/connection";
-import { ChannelAuthError, ChannelApiError } from "@/lib/channels/beds24";
+import { ChannelAuthError, ChannelApiError } from "@/lib/channels/core/errors";
+import { getProvider, isConnectableProvider } from "@/lib/channels/providers/registry";
 
 // A property's channel-manager connection (one per property) — see
 // .agents/docs/HUB_CHANNEL_MANAGER_PLAN.md and src/lib/channels/hub-access.ts. ?propertyId=
@@ -25,9 +26,9 @@ export async function GET(request: Request) {
   }
 }
 
-// Connect a property to the enterprise's OWN Beds24 account. Since 2026-10-14 each
+// Connect a property to the enterprise's OWN channel-manager account. Since 2026-10-14 each
 // enterprise holds its own channel-manager account and connects its properties itself: the
-// invite code comes from the enterprise's Beds24 account, so the property team is the one
+// invite code comes from that account, so the property team is the one
 // holding it. Uppsolut can still connect a property on a customer's behalf from the Osta
 // console (src/app/api/osta/channels/connections) — both paths end in createConnection(),
 // which re-checks the property, the one-connection rule and the license cap BEFORE the
@@ -40,24 +41,28 @@ export async function POST(request: Request) {
     const externalPropertyId = typeof body?.externalPropertyId === "string" ? body.externalPropertyId.trim() : "";
     const name = typeof body?.name === "string" ? body.name.trim() : "";
     const inviteCode = typeof body?.inviteCode === "string" ? body.inviteCode.trim() : "";
+    const provider = typeof body?.provider === "string" ? body.provider : "";
 
     if (!propertyId) return NextResponse.json({ error: "A property is required" }, { status: 400 });
     // Ownership + own-property + INTEGRATIONS create, before anything else is looked at.
     await requirePropertySetup(ctx, propertyId, "INTEGRATIONS", "create");
 
+    if (!isConnectableProvider(provider)) {
+      return NextResponse.json({ error: "Choose a supported channel manager" }, { status: 400 });
+    }
     if (!externalPropertyId) {
       return NextResponse.json({ error: "The channel manager's property ID is required" }, { status: 400 });
     }
     if (!name) return NextResponse.json({ error: "A connection name is required" }, { status: 400 });
     if (!inviteCode) return NextResponse.json({ error: "An invite code is required" }, { status: 400 });
 
-    const connection = await createConnection({ propertyId, externalPropertyId, name, inviteCode });
+    const connection = await createConnection({ propertyId, externalPropertyId, name, inviteCode, provider });
 
     await logActivity({
       ctx,
       module: "INTEGRATIONS",
       action: "CREATE",
-      description: `Connected channel manager "${name}" (Beds24 property ${externalPropertyId})`,
+      description: `Connected channel manager "${name}" (${getProvider(provider).displayName} property ${externalPropertyId})`,
       entityType: "ChannelConnection",
       entityId: connection.id,
     });

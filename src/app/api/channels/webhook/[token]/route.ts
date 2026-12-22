@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { ingestBookings } from "@/lib/channels/inbound/ingest";
 import { redactForLog } from "@/lib/channels/redact";
 import { getProvider } from "@/lib/channels/providers/registry";
+import { RETIRED_MESSAGE } from "@/lib/channels/providers/retired";
 import { hashWebhookToken } from "@/lib/channels/webhook-token";
 import { pushPropertyNow } from "@/lib/channels/push";
 
@@ -44,6 +45,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ tok
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
+  const provider = getProvider(connection.provider);
+  // Its code is gone, so the body cannot be read: say so rather than answer 200 and drop it.
+  if (provider.retired) {
+    return NextResponse.json({ error: RETIRED_MESSAGE }, { status: 410 });
+  }
+
   let body: unknown = null;
   try {
     body = await request.json();
@@ -51,7 +58,6 @@ export async function POST(request: Request, { params }: { params: Promise<{ tok
     body = null;
   }
 
-  const provider = getProvider(connection.provider);
   const bookings = provider.extractBookings(body);
   const results =
     bookings.length > 0

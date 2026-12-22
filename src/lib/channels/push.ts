@@ -1,8 +1,10 @@
 import { prisma } from "@/lib/db";
 import { ForbiddenError } from "@/lib/scope";
+import { hasCredentials } from "@/lib/channels/core/credentials";
 import { getValidAccessToken, makeLogSink, isRateLimitPaused } from "@/lib/channels/connection";
 import { computeChannelAvailability, resolveWindow } from "@/lib/channels/sync";
 import { getProvider } from "@/lib/channels/providers/registry";
+import { RETIRED_MESSAGE } from "@/lib/channels/providers/retired";
 
 // The outbound push — the first thing in this integration that actually reaches an OTA.
 //
@@ -40,7 +42,7 @@ export type PushResult = {
  *
  * `dryRun` returns the payload without sending. That is the only way to see the exact body
  * before it goes to an OTA, and the payload shape is not yet verified against a live
- * account (see src/lib/channels/payload.ts), so it matters.
+ * account (see the provider's payload.ts), so it matters.
  */
 export async function pushAvailabilityForLink(opts: {
   enterpriseId: string;
@@ -76,28 +78,31 @@ export async function pushAvailabilityForLink(opts: {
   }
 
   const base = { linkId, propertyName: link.property.name };
+  const provider = getProvider(link.connection.provider);
 
   // A dry run is allowed while sharing is off — inspecting what WOULD be sent before
   // enabling is exactly the point. A real push is not.
   if (!dryRun && !link.syncEnabled) {
     return { ...base, status: "SKIPPED", reason: "Sharing is off for this property", roomTypeCount: 0, nightCount: 0 };
   }
-  if (!link.connection.refreshToken) {
+  if (provider.retired) {
+    return { ...base, status: "SKIPPED", reason: RETIRED_MESSAGE, roomTypeCount: 0, nightCount: 0 };
+  }
+  if (!hasCredentials(link.connection)) {
     return { ...base, status: "SKIPPED", reason: "Connection has no credentials", roomTypeCount: 0, nightCount: 0 };
   }
-  // A dry run computes only, never calls Beds24, so it never touches the shared credit pool
+  // A dry run computes only, never calls the vendor, so it never touches the shared credit pool
   // and is exempt from the operator's self-throttle floor.
   if (!dryRun && isRateLimitPaused(link.connection)) {
     return {
       ...base,
       status: "SKIPPED",
-      reason: `Paused — Beds24 rate-limit credits at or below the configured threshold (${link.connection.rateLimitRemaining} remaining)`,
+      reason: `Paused — ${provider.displayName} rate-limit credits at or below the configured threshold (${link.connection.rateLimitRemaining} remaining)`,
       roomTypeCount: 0,
       nightCount: 0,
     };
   }
 
-  const provider = getProvider(link.connection.provider);
   const { from, to } = resolveWindow(opts.from ?? null, opts.days ?? PUSH_WINDOW_DAYS);
   const plan = await computeChannelAvailability({ enterpriseId, linkId, from, to });
   const { payload, roomTypeCount, nightCount } = provider.buildAvailabilityPayload(plan);

@@ -22,7 +22,7 @@ vi.mock("next/headers", () => ({
 
 const { prisma } = await import("@/lib/db");
 const { parseBeds24Booking, extractBookings, isCancelledStatus } = await import(
-  "@/lib/channels/inbound/parse"
+  "@/lib/channels/providers/beds24/parse"
 );
 const { ingestBooking, ingestBookings } = await import("@/lib/channels/inbound/ingest");
 const { generateWebhookToken, hashWebhookToken } = await import("@/lib/channels/webhook-token");
@@ -257,7 +257,7 @@ describe("Inbound bookings", () => {
         enterpriseId,
         connectionId,
         raw: booking("BK-1"),
-        source: "WEBHOOK",
+        source: "WEBHOOK", parse: parseBeds24Booking, isCancelled: isCancelledStatus,
       });
       expect(r.status).toBe("CREATED");
 
@@ -272,12 +272,12 @@ describe("Inbound bookings", () => {
     });
 
     it("is IDEMPOTENT — the same booking twice updates, never duplicates", async () => {
-      await ingestBooking({ enterpriseId, connectionId, raw: booking("BK-2"), source: "WEBHOOK" });
+      await ingestBooking({ enterpriseId, connectionId, raw: booking("BK-2"), source: "WEBHOOK", parse: parseBeds24Booking, isCancelled: isCancelledStatus });
       const second = await ingestBooking({
         enterpriseId,
         connectionId,
         raw: booking("BK-2", { numAdult: 3 }),
-        source: "POLL",
+        source: "POLL", parse: parseBeds24Booking, isCancelled: isCancelledStatus,
       });
 
       // Webhook delivery is at-least-once and the poller re-reads overlapping windows, so
@@ -297,7 +297,7 @@ describe("Inbound bookings", () => {
         enterpriseId,
         connectionId,
         raw: booking("BK-3", { roomId: "beds-unknown" }),
-        source: "WEBHOOK",
+        source: "WEBHOOK", parse: parseBeds24Booking, isCancelled: isCancelledStatus,
       });
 
       expect(r.status).toBe("CREATED");
@@ -313,7 +313,7 @@ describe("Inbound bookings", () => {
         enterpriseId,
         connectionId,
         raw: { roomId: "beds-std", arrival: iso(1), departure: iso(2) },
-        source: "WEBHOOK",
+        source: "WEBHOOK", parse: parseBeds24Booking, isCancelled: isCancelledStatus,
       });
 
       expect(r.status).toBe("REJECTED");
@@ -353,7 +353,7 @@ describe("Inbound bookings", () => {
         enterpriseId,
         connectionId,
         raw: booking("BK-OVER", { arrival: iso(50), departure: iso(52) }),
-        source: "WEBHOOK",
+        source: "WEBHOOK", parse: parseBeds24Booking, isCancelled: isCancelledStatus,
       });
 
       // D-7 rule 4: the channel already confirmed this to the guest, so refusing is not
@@ -372,7 +372,7 @@ describe("Inbound bookings", () => {
         enterpriseId,
         connectionId,
         raw: booking("BK-CANCEL", { arrival: iso(50), departure: iso(52), status: "cancelled" }),
-        source: "WEBHOOK",
+        source: "WEBHOOK", parse: parseBeds24Booking, isCancelled: isCancelledStatus,
       });
       // A cancellation releases inventory; it cannot possibly oversell it.
       expect(r.isOverbooking).toBe(false);
@@ -389,7 +389,7 @@ describe("Inbound bookings", () => {
         enterpriseId,
         connectionId,
         raw: booking("BK-OVER", { arrival: iso(50), departure: iso(52), numAdult: 4 }),
-        source: "WEBHOOK",
+        source: "WEBHOOK", parse: parseBeds24Booking, isCancelled: isCancelledStatus,
       });
 
       const after = await prisma.channelInboundBooking.findFirst({ where: { externalBookingId: "BK-OVER" } });
@@ -403,7 +403,7 @@ describe("Inbound bookings", () => {
         enterpriseId,
         connectionId,
         bookings: [booking("BK-A"), "not-an-object", booking("BK-B")],
-        source: "POLL",
+        source: "POLL", parse: parseBeds24Booking, isCancelled: isCancelledStatus,
       });
 
       expect(results.filter((r) => r.status === "CREATED")).toHaveLength(2);

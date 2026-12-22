@@ -19,6 +19,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { ErrorState } from "@/components/ui/error-state"
 import { useConfirm } from "@/components/providers/confirm-provider"
 import { toast } from "@/lib/toast"
+import { ACTIVE_PROVIDER_INFO, getProviderInfo } from "@/lib/channels/providers/info"
 import {
   type Connection,
   ConnectionBadge,
@@ -61,16 +62,21 @@ type EnterpriseConnection = {
 
 type PropertyOption = { id: string; name: string; code: string; enterpriseName: string }
 
+// Sent explicitly with the connect form; the picker comes with the second channel manager
+// (CHANNEL_PROVIDERS_PLAN.md, Phase 5).
+const CONNECT_TO = ACTIVE_PROVIDER_INFO[0]
+const MASTER_ACCOUNT = `the master ${CONNECT_TO.displayName} account`
+
 const connectSchema = z.object({
   propertyId: z.string().min(1, "Pick the customer property"),
-  externalPropertyId: z.string().trim().min(1, "Enter the property's id in Beds24"),
+  externalPropertyId: z.string().trim().min(1, `Enter the property's id in ${CONNECT_TO.displayName}`),
   name: z.string().trim().min(1, "Give this connection a name").max(60, "Keep the name under 60 characters"),
-  inviteCode: z.string().trim().min(1, "Paste the invite code from the master Beds24 account"),
+  inviteCode: z.string().trim().min(1, `Paste the invite code from ${MASTER_ACCOUNT}`),
 })
 type ConnectFormValues = z.infer<typeof connectSchema>
 
 const reauthSchema = z.object({
-  inviteCode: z.string().trim().min(1, "Paste the new invite code from the master Beds24 account"),
+  inviteCode: z.string().trim().min(1, "Paste the new invite code"),
 })
 type ReauthFormValues = z.infer<typeof reauthSchema>
 
@@ -85,7 +91,7 @@ export function ChannelConnectionsAdmin({ canManage }: { canManage: boolean }) {
   const [reauthFor, setReauthFor] = useState<PlatformConnection | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   // The one moment a webhook URL exists in plaintext — held only until the dialog closes.
-  const [mintedWebhook, setMintedWebhook] = useState<{ connectionName: string; url: string } | null>(null)
+  const [mintedWebhook, setMintedWebhook] = useState<{ connectionName: string; url: string; provider: string } | null>(null)
   const [resyncFor, setResyncFor] = useState<PlatformConnection | null>(null)
   const [resyncHours, setResyncHours] = useState("168")
   const [resyncBusy, setResyncBusy] = useState(false)
@@ -153,7 +159,7 @@ export function ChannelConnectionsAdmin({ canManage }: { canManage: boolean }) {
     const res = await fetch("/api/osta/channels/connections", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(values),
+      body: JSON.stringify({ provider: CONNECT_TO.id, ...values }),
     })
     const data = await res.json().catch(() => ({}))
     if (!res.ok) {
@@ -221,10 +227,11 @@ export function ChannelConnectionsAdmin({ canManage }: { canManage: boolean }) {
     // Regenerating is a rotation: the URL already pasted into Beds24 dies the moment the
     // new one is minted. Make the operator say so out loud first.
     if (c.hasWebhook) {
+      const vendor = getProviderInfo(c.provider).displayName
       const ok = await confirm({
         title: `Replace the webhook URL for "${c.name}"?`,
         description:
-          "The URL currently configured in Beds24 stops working immediately. Paste the new URL into Beds24's webhook settings right after — bookings fall back to polling until you do.",
+          `The URL currently configured in ${vendor} stops working immediately. Paste the new URL into ${vendor}'s webhook settings right after — bookings fall back to polling until you do.`,
         confirmLabel: "Replace URL",
         destructive: true,
       })
@@ -238,7 +245,7 @@ export function ChannelConnectionsAdmin({ canManage }: { canManage: boolean }) {
         toast.error(data.error ?? "Could not generate the webhook URL")
         return
       }
-      setMintedWebhook({ connectionName: c.name, url: `${window.location.origin}${data.path}` })
+      setMintedWebhook({ connectionName: c.name, url: `${window.location.origin}${data.path}`, provider: c.provider })
       await load()
     } finally {
       setBusyId(null)
@@ -302,7 +309,7 @@ export function ChannelConnectionsAdmin({ canManage }: { canManage: boolean }) {
     const ok = await confirm({
       title: `Remove "${c.name}" from ${c.property.name} (${c.enterprise.name})?`,
       description:
-        "The stored credentials are deleted. Reconnecting needs a new invite code from the master Beds24 account.",
+        `The stored credentials are deleted. Reconnecting needs a new invite code from the master ${getProviderInfo(c.provider).displayName} account.`,
       confirmLabel: "Remove",
       destructive: true,
     })
@@ -367,7 +374,7 @@ export function ChannelConnectionsAdmin({ canManage }: { canManage: boolean }) {
 
       <div className="flex items-center justify-between gap-4 max-sm:flex-col max-sm:items-stretch">
         <p className="text-sm text-muted-foreground">
-          One connection per customer property, each from an invite code generated in the master Beds24 account.
+          One connection per customer property, each from an invite code generated in {MASTER_ACCOUNT}.
           Credentials are encrypted at rest and never shown again after saving.
         </p>
         {canManage && (
@@ -382,7 +389,7 @@ export function ChannelConnectionsAdmin({ canManage }: { canManage: boolean }) {
         <EmptyState
           icon={ArrowLeftRight}
           title="No connections run by Uppsolut yet"
-          description="When a customer requests a property's connection, generate an invite code in the master Beds24 account and connect that property here."
+          description={`When a customer requests a property's connection, generate an invite code in ${MASTER_ACCOUNT} and connect that property here.`}
         />
       ) : (
         <div className="space-y-3">
@@ -404,9 +411,7 @@ export function ChannelConnectionsAdmin({ canManage }: { canManage: boolean }) {
                       <Building2 className="h-3.5 w-3.5" />
                       {c.property.name} · {c.enterprise.name}
                       <span aria-hidden>·</span>
-                      Beds24 property {c.externalPropertyId ?? "—"}
-                      <span aria-hidden>·</span>
-                      {c.provider === "BEDS24" ? "Beds24" : c.provider}
+                      {getProviderInfo(c.provider).displayName} property {c.externalPropertyId ?? "—"}
                     </CardDescription>
                   </div>
                   {canManage && (
@@ -507,7 +512,7 @@ export function ChannelConnectionsAdmin({ canManage }: { canManage: boolean }) {
           <CardHeader className="pb-2">
             <CardTitle className="text-base">Connected by the enterprise</CardTitle>
             <CardDescription>
-              These properties run their own Beds24 account from their Hub. Only whether each connection is running is
+              These properties run their own channel-manager account from their Hub. Only whether each connection is running is
               shown here; its checks, errors and logs are the enterprise&rsquo;s.
             </CardDescription>
           </CardHeader>
@@ -533,8 +538,7 @@ export function ChannelConnectionsAdmin({ canManage }: { canManage: boolean }) {
           <DialogHeader>
             <DialogTitle>Connect a customer property</DialogTitle>
             <DialogDescription>
-              In the master Beds24 account: Settings &rarr; Apps &amp; Integrations &rarr; API, restrict the invite
-              code to this property, and generate it. Invite codes can only be used once.
+              Use {MASTER_ACCOUNT}, and restrict the invite code to this property. {CONNECT_TO.inviteCodeHelp}
             </DialogDescription>
           </DialogHeader>
           <Form {...connectForm}>
@@ -565,11 +569,11 @@ export function ChannelConnectionsAdmin({ canManage }: { canManage: boolean }) {
                 name="externalPropertyId"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Beds24 property ID</FormLabel>
+                    <FormLabel>{CONNECT_TO.displayName} property ID</FormLabel>
                     <FormControl>
-                      <Input placeholder="e.g. 123456" autoComplete="off" {...field} />
+                      <Input placeholder={CONNECT_TO.propertyIdExample} autoComplete="off" {...field} />
                     </FormControl>
-                    <FormDescription>The property&rsquo;s id in the master Beds24 account.</FormDescription>
+                    <FormDescription>The property&rsquo;s id in {MASTER_ACCOUNT}.</FormDescription>
                     <FormMessage />
                   </FormItem>
                 )}
@@ -581,7 +585,7 @@ export function ChannelConnectionsAdmin({ canManage }: { canManage: boolean }) {
                   <FormItem>
                     <FormLabel>Connection name</FormLabel>
                     <FormControl>
-                      <Input placeholder="e.g. Beds24 — Veyo Beach Resort" {...field} />
+                      <Input placeholder={`e.g. ${CONNECT_TO.displayName} — Veyo Beach Resort`} {...field} />
                     </FormControl>
                     <FormDescription>Only used to tell connections apart.</FormDescription>
                     <FormMessage />
@@ -620,7 +624,7 @@ export function ChannelConnectionsAdmin({ canManage }: { canManage: boolean }) {
           <DialogHeader>
             <DialogTitle>Re-authorize &ldquo;{reauthFor?.name}&rdquo;</DialogTitle>
             <DialogDescription>
-              Replaces the stored credentials with a new invite code from the master Beds24 account. Use this when
+              Replaces the stored credentials with a new invite code from the master account. Use this when
               the existing credentials have lapsed — expired credentials cannot be revived by re-checking.
             </DialogDescription>
           </DialogHeader>
@@ -664,7 +668,7 @@ export function ChannelConnectionsAdmin({ canManage }: { canManage: boolean }) {
           <DialogHeader>
             <DialogTitle>Deep resync &ldquo;{resyncFor?.name}&rdquo;</DialogTitle>
             <DialogDescription>
-              Re-reads every booking Beds24 modified in the window below and converts the recovered ones. Safe to
+              Re-reads every booking the channel manager modified in the window below and converts the recovered ones. Safe to
               repeat — already-known bookings update in place, never duplicate. Large windows spend more shared API
               credits.
             </DialogDescription>
@@ -709,7 +713,7 @@ export function ChannelConnectionsAdmin({ canManage }: { canManage: boolean }) {
           <DialogHeader>
             <DialogTitle>Webhook URL for &ldquo;{mintedWebhook?.connectionName}&rdquo;</DialogTitle>
             <DialogDescription>
-              Copy this now and paste it into Beds24&rsquo;s booking-webhook settings — it is shown only once and
+              Copy this now and paste it into {mintedWebhook ? getProviderInfo(mintedWebhook.provider).displayName : ""}&rsquo;s booking-webhook settings — it is shown only once and
               cannot be recovered, only replaced.
             </DialogDescription>
           </DialogHeader>

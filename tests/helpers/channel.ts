@@ -51,9 +51,9 @@ export async function makeChannelProperty(enterpriseId: string, name = "Channel 
   });
 }
 
-/** What createConnection needs besides a name and invite code: a fresh property of the
+/** What createConnection needs besides a name and invite code: the channel manager, a fresh property of the
  *  enterprise and that property's id in the channel manager. */
 export async function channelTarget(enterpriseId: string) {
   const property = await makeChannelProperty(enterpriseId);
-  return { propertyId: property.id, externalPropertyId: `ext-${property.code}` };
+  return { provider: "BEDS24", propertyId: property.id, externalPropertyId: `ext-${property.code}` };
 }

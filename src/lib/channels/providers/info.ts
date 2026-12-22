@@ -1,0 +1,53 @@
+import { beds24Info } from "@/lib/channels/providers/beds24/info";
+
+// What the screens need to know about each channel manager: its name and its own wording.
+// Kept apart from registry.ts so browser code never pulls in a vendor's API client.
+
+export type ProviderInfo = {
+  /** Stored on ChannelConnection.provider. */
+  id: string;
+  /** Every user-facing string uses this, never a literal vendor name. */
+  displayName: string;
+  /** No longer supported: old connections, bookings and logs still display, nothing can run. */
+  retired: boolean;
+  propertyIdExample: string;
+  propertyIdPattern?: { regex: RegExp; message: string };
+  propertyIdHelp: string;
+  /** Where the operator gets the invite code. */
+  inviteCodeHelp: string;
+  /** Finishes "Copy this now and …". */
+  webhookHelp: string;
+  rateIdColumn: string;
+  rateIdExample: string;
+  rateMappingHelp: string;
+};
+
+/** Channel managers a property can be connected to. */
+export const ACTIVE_PROVIDER_INFO: readonly ProviderInfo[] = [beds24Info];
+
+/** Removed channel managers: keep `{ id, displayName }` here when a provider folder is
+ *  deleted, so its history still shows its name (CHANNEL_PROVIDERS_PLAN.md, "Removing a
+ *  vendor"). */
+export const RETIRED_PROVIDERS: readonly { id: string; displayName: string }[] = [];
+
+function retiredInfo(id: string, displayName: string): ProviderInfo {
+  return {
+    id,
+    displayName,
+    retired: true,
+    propertyIdExample: "",
+    propertyIdHelp: "",
+    inviteCodeHelp: "",
+    webhookHelp: `paste it into ${displayName}`,
+    rateIdColumn: "Channel rate ID",
+    rateIdExample: "",
+    rateMappingHelp: "",
+  };
+}
+
+/** Never throws: an id nobody knows any more is shown as a retired provider. */
+export function getProviderInfo(id: string): ProviderInfo {
+  const active = ACTIVE_PROVIDER_INFO.find((p) => p.id === id);
+  if (active) return active;
+  return retiredInfo(id, RETIRED_PROVIDERS.find((p) => p.id === id)?.displayName ?? id);
+}

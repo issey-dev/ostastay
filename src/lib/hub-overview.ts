@@ -5,7 +5,7 @@ import { getPropertySettings } from "@/lib/property-settings"
 import { resolveChargeCode } from "@/lib/posting/resolve-charge-code"
 import { registerOverview } from "@/lib/green-tax-registry"
 import { JOBS } from "@/lib/jobs"
-import { daysUntilRefreshTokenExpiry } from "@/lib/channels/beds24"
+import { getProvider } from "@/lib/channels/providers/registry"
 import { resolveBusinessDate } from "@/lib/business-date"
 import { minutesPastAuditTime, propertyLocalNow } from "@/lib/night-audit/scheduled"
 import { isTenantSmtpConfigured } from "@/lib/mailer"
@@ -119,7 +119,7 @@ export async function loadHubOverview(ctx: AuthContext, slug: string): Promise<H
       const [connection, overbookings, website, keys] = await Promise.all([
         prisma.channelConnection.findUnique({
           where: { propertyId: p.id },
-          select: { status: true, lastError: true, lastTokenRefreshAt: true, propertyLinks: { select: { syncEnabled: true } } },
+          select: { provider: true, status: true, lastError: true, lastTokenRefreshAt: true, propertyLinks: { select: { syncEnabled: true } } },
         }),
         prisma.channelInboundBooking.count({ where: { connection: { propertyId: p.id }, isOverbooking: true, acknowledgedAt: null } }),
         prisma.websitePropertySettings.findUnique({ where: { propertyId: p.id }, select: { bookingEnabled: true, ratePlanId: true } }),
@@ -138,9 +138,9 @@ export async function loadHubOverview(ctx: AuthContext, slug: string): Promise<H
       if (status === "ERROR") {
         add({ id: `${p.id}:channel-error`, severity: "critical", title: "Channel manager connection is failing", detail: connection?.lastError ?? "The last exchange with the channel manager failed.", path: "channel-manager", actionLabel: "Check the connection" })
       }
-      // The keep-alive job refreshes the credential weekly; a week from the 30-day idle
+      // The keep-alive job refreshes the credential weekly; a week from the vendor's idle
       // limit means it has not been running — the "Check" button refreshes it by hand.
-      const daysLeft = connection && status !== "ERROR" ? daysUntilRefreshTokenExpiry(connection.lastTokenRefreshAt) : null
+      const daysLeft = connection && status !== "ERROR" ? getProvider(connection.provider).daysUntilRefreshTokenExpiry(connection.lastTokenRefreshAt) : null
       if (daysLeft !== null && daysLeft <= 7) {
         add({
           id: `${p.id}:channel-token`,

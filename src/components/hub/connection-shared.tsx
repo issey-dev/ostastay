@@ -113,7 +113,7 @@ export function ConnectionBadge({ status }: { status: string }) {
 }
 
 // Beds24's account-wide API credit pool, as last observed off response headers (see
-// src/lib/channels/beds24.ts) — not polled separately, so "not yet observed" just means no
+// src/lib/channels/providers/beds24/client.ts) — not polled separately, so "not yet observed" just means no
 // real call has happened yet. The threshold below is the operator's own safety margin:
 // push/poll skip a real call once remaining credits reach it, rather than waiting for
 // Beds24 itself to start rejecting requests.

@@ -3,7 +3,8 @@ import { prisma } from "@/lib/db";
 import { requireSession, requirePermission, toErrorResponse, ForbiddenError } from "@/lib/scope";
 import { logActivity } from "@/lib/activity-log";
 import { listAllConnections, createConnection, MANAGED_BY } from "@/lib/channels/connection";
-import { ChannelAuthError, ChannelApiError } from "@/lib/channels/beds24";
+import { ChannelAuthError, ChannelApiError } from "@/lib/channels/core/errors";
+import { getProvider, isConnectableProvider } from "@/lib/channels/providers/registry";
 
 // Platform-side channel-manager administration — the Osta console counterpart of
 // /api/hub/connections. Exists for the master-account topology decision
@@ -53,9 +54,13 @@ export async function POST(request: Request) {
     const externalPropertyId = typeof body?.externalPropertyId === "string" ? body.externalPropertyId.trim() : "";
     const name = typeof body?.name === "string" ? body.name.trim() : "";
     const inviteCode = typeof body?.inviteCode === "string" ? body.inviteCode.trim() : "";
+    const provider = typeof body?.provider === "string" ? body.provider : "";
 
     if (!propertyId) {
       return NextResponse.json({ error: "A property is required" }, { status: 400 });
+    }
+    if (!isConnectableProvider(provider)) {
+      return NextResponse.json({ error: "Choose a supported channel manager" }, { status: 400 });
     }
     if (!externalPropertyId) {
       return NextResponse.json({ error: "The channel manager's property ID is required" }, { status: 400 });
@@ -78,7 +83,7 @@ export async function POST(request: Request) {
     }
     const enterpriseId = property.enterpriseId;
 
-    const connection = await createConnection({ propertyId, externalPropertyId, name, inviteCode, managedBy: MANAGED_BY.OSTA });
+    const connection = await createConnection({ propertyId, externalPropertyId, name, inviteCode, provider, managedBy: MANAGED_BY.OSTA });
 
     // Logged into the TENANT's trail — the enterprise whose channel manager was just
     // wired up is the one whose auditors need to see it. logActivity snapshots the Osta
@@ -87,7 +92,7 @@ export async function POST(request: Request) {
       ctx,
       module: "INTEGRATIONS",
       action: "CREATE",
-      description: `Connected channel manager "${name}" (Beds24) for ${property.name} — set up by Osta platform admin`,
+      description: `Connected channel manager "${name}" (${getProvider(provider).displayName}) for ${property.name} — set up by Osta platform admin`,
       entityType: "ChannelConnection",
       entityId: connection.id,
       targetEnterpriseId: enterpriseId,

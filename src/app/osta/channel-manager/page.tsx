@@ -13,7 +13,7 @@ export default async function OstaChannelManagerPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Channel Manager" tabTitle="Channel Manager · Osta" hint={<>Every enterprise&rsquo;s Beds24 connection, run from the master account: setup, health, webhooks and the shared rate-limit pool. Room and rate mapping stays in each enterprise&rsquo;s own Hub.</>} />
+      <PageHeader title="Channel Manager" tabTitle="Channel Manager · Osta" hint={<>Every enterprise&rsquo;s channel-manager connection, run from the master account: setup, health, webhooks and the shared rate-limit pool. Room and rate mapping stays in each enterprise&rsquo;s own Hub.</>} />
       <DesktopOnlyNotice feature="Channel Manager administration" description="You can still read everything below. To make changes comfortably, open the console on a tablet or computer." />
       <ChannelConnectionsAdmin canManage={canManage} />
     </div>

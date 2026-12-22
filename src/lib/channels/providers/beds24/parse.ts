@@ -22,23 +22,7 @@
 //   - a partially-understood booking is kept with a `problem` note rather than discarded,
 //   - nothing here creates a Reservation, so a wrong field cannot corrupt the PMS.
 
-export type ParsedBooking = {
-  externalBookingId: string | null;
-  externalRoomId: string | null;
-  channelName: string | null;
-  channelStatus: string | null;
-  guestFirstName: string | null;
-  guestLastName: string | null;
-  guestEmail: string | null;
-  arrival: Date | null;
-  departure: Date | null;
-  adults: number | null;
-  children: number | null;
-  totalAmount: number | null;
-  currency: string | null;
-  /** Populated when something required is missing or unusable. */
-  problem: string | null;
-};
+import type { ParsedBooking } from "@/lib/channels/core/types";
 
 function str(v: unknown): string | null {
   if (typeof v === "string") {

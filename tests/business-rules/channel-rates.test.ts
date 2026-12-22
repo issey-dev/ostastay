@@ -9,7 +9,7 @@ vi.mock("next/headers", () => ({
 const { prisma } = await import("@/lib/db");
 const { resolveRatesForLink } = await import("@/lib/channels/rates");
 const { computeChannelAvailability } = await import("@/lib/channels/sync");
-const { compactNights } = await import("@/lib/channels/payload");
+const { compactNights } = await import("@/lib/channels/providers/beds24/payload");
 const { formatLocalDay } = await import("@/lib/availability");
 
 function day(offset: number): Date {

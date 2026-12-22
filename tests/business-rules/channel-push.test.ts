@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterEach, vi } from "vitest";
-import type { Beds24RoomCalendar } from "@/lib/channels/payload";
+import type { Beds24RoomCalendar } from "@/lib/channels/providers/beds24/payload";
 
 process.env.SECRETS_ENCRYPTION_KEY = "test-push-key";
 
@@ -9,7 +9,7 @@ vi.mock("next/headers", () => ({
 
 const { prisma } = await import("@/lib/db");
 const { connectProperty } = await import("../helpers/channel");
-const { compactNights, buildCalendarPayload, countNights } = await import("@/lib/channels/payload");
+const { compactNights, buildCalendarPayload, countNights } = await import("@/lib/channels/providers/beds24/payload");
 const { pushAvailabilityForLink, pushAllEnabledLinks } = await import("@/lib/channels/push");
 const { ForbiddenError } = await import("@/lib/scope");
 const { formatLocalDay } = await import("@/lib/availability");

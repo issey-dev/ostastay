@@ -1335,7 +1335,8 @@ bookings alike.
   cannot be connected to ZimmerStack and ZimmerStack is not offered anywhere.
 - Turning the add-on off does not delete a live connection: its pushes and polls stop and the
   Osta console shows it as blocked by licence, so nothing disappears silently.
-- Beds24 stays available to every enterprise without an add-on.
+- **Beds24 is kept alongside ZimmerStack**, also after the ZimmerStack pilot (2026-12-22). It stays
+  available to every enterprise without an add-on.
 
 ## Channel bookings never store card details (2026-11-23)
 

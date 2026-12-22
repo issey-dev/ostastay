@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { MobileCard, MobileCardList } from "@/components/ui/mobile-card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { AvailabilityPreview } from "@/components/hub/availability-preview"
+import type { ProviderInfo } from "@/lib/channels/providers/info"
 import { MappingInput } from "@/components/hub/mapping/mapping-input"
 
 export type RatePlanMap = {
@@ -18,16 +19,18 @@ export type RatePlanMap = {
 // External price slot ↔ rate plan, plus sending those prices for a chosen date range.
 //
 // Beds24 has no separate "push rates" endpoint — a room's availability and its sixteen
-// numbered price slots travel together in one calendar payload (src/lib/channels/payload.ts).
+// numbered price slots travel together in one calendar payload (providers/beds24/payload.ts).
 // "Send prices" here is the same push as the Inventory tab's "resync availability", just
 // framed for what this tab's operator actually came to do.
 export function RatePlanTab({
+  provider,
   linkId,
   propertyName,
   ratePlans,
   canManage,
   onPatch,
 }: {
+  provider: ProviderInfo
   linkId: string
   propertyName: string
   ratePlans: RatePlanMap[]
@@ -43,9 +46,7 @@ export function RatePlanTab({
       ) : (
         <>
           <p className="text-xs text-muted-foreground">
-            Beds24 stores prices in sixteen numbered slots per room rather than named rates. Enter which slot each
-            plan should publish to — mapping is optional; a property can share availability on a single default
-            rate before per-plan mapping exists.
+            {provider.rateMappingHelp}
           </p>
           {/* Phone view — the mapping input needs its own row width to be usable with a
               thumb, so each rate plan becomes a small card. */}
@@ -59,7 +60,7 @@ export function RatePlanTab({
                 <MappingInput
                   value={rp.externalRateId ?? ""}
                   disabled={!canManage}
-                  placeholder="e.g. 1"
+                  placeholder={provider.rateIdExample}
                   onSave={(v) => onPatch({ ratePlanId: rp.ratePlanId, externalRateId: v }, "Mapping saved")}
                 />
               </MobileCard>
@@ -71,7 +72,7 @@ export function RatePlanTab({
               <TableHeader>
                 <TableRow>
                   <TableHead>Rate plan</TableHead>
-                  <TableHead>Price slot (1&ndash;16)</TableHead>
+                  <TableHead>{provider.rateIdColumn}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -85,7 +86,7 @@ export function RatePlanTab({
                       <MappingInput
                         value={rp.externalRateId ?? ""}
                         disabled={!canManage}
-                        placeholder="e.g. 1"
+                        placeholder={provider.rateIdExample}
                         onSave={(v) => onPatch({ ratePlanId: rp.ratePlanId, externalRateId: v }, "Mapping saved")}
                       />
                     </TableCell>

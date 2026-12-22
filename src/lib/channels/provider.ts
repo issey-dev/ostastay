@@ -1,15 +1,13 @@
-import type { ChannelLogSink } from "@/lib/channels/beds24";
+import type { ChannelLogSink, ParsedBooking } from "@/lib/channels/core/types";
 import type { ChannelAvailabilityPlan } from "@/lib/channels/sync";
-import type { ParsedBooking } from "@/lib/channels/inbound/parse";
 
 // The seam between the Hub/sync engine and any one channel manager's actual wire format.
 //
 // Everything upstream of this file — connection.ts, push.ts, poll.ts, ingest.ts, the Hub's
 // API routes, the scheduled jobs — talks to a ChannelConnection through this interface and
-// never imports a provider-specific module directly. Beds24Provider (providers/beds24.ts)
-// is the only implementation today, but a second channel manager is added by writing one
-// more file that satisfies this interface and registering it in providers/registry.ts —
-// nothing above this line changes.
+// never imports a provider-specific module directly. Each vendor
+// lives in its own folder, providers/<vendor>/, and is registered in providers/registry.ts;
+// tests/business-rules/channel-provider-boundary.test.ts fails if anything else imports one.
 //
 // A connection's `provider` column (ChannelConnection.provider, already on the schema) is
 // what makes the choice per-connection rather than global.
@@ -37,6 +35,8 @@ export interface ChannelProvider {
   /** Stored on ChannelConnection.provider. Must match a PROVIDERS entry in registry.ts. */
   readonly id: string;
   readonly displayName: string;
+  /** True for a stand-in whose vendor code was removed: history displays, actions refuse. */
+  readonly retired: boolean;
   /** How long an unused refresh token survives before the provider kills it. */
   readonly refreshTokenIdleDays: number;
   /** Short UI hint for what a rate-plan mapping's external id actually means to this provider. */

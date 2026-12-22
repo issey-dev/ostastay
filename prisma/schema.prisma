@@ -3725,10 +3725,11 @@ model ChannelConnection {
   enterprise   Enterprise @relation(fields: [enterpriseId], references: [id], onDelete: Cascade)
   propertyId   String     @unique
   property     Property   @relation("PropertyChannelConnection", fields: [propertyId], references: [id], onDelete: Cascade)
-  // Only "BEDS24" today. A plain string rather than an enum to match the rest of this
+  // The channel manager (providers/registry.ts), always named when the connection is made:
+  // no default. A plain string rather than an enum to match the rest of this
   // schema (see Property.status, ChargeCode.category) and to keep adding a provider a
   // code-only change.
-  provider     String     @default("BEDS24")
+  provider     String
   // Operator-facing label, so several accounts stay tellable apart.
   name         String
   // Who runs this connection: "OSTA" (Uppsolut connected it from the Osta console, on the
@@ -3754,7 +3755,7 @@ model ChannelConnection {
   accessTokenExpiresAt DateTime?
 
   // NOT_CONNECTED | CONNECTED | ERROR. Health is observed, never assumed: it is set from
-  // real API outcomes (see src/lib/channels/beds24.ts), not from the fact that a
+  // real API outcomes (see src/lib/channels/providers), not from the fact that a
   // credential was saved.
   // Secret that authenticates this connection's inbound webhook URL. Deliberately a
   // per-connection URL secret rather than a payload signature: Beds24's signing scheme is
