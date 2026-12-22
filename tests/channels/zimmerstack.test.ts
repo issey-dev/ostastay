@@ -29,7 +29,7 @@ const iso = (offset: number) => {
 };
 
 type Update = { roomTypeId?: number; ratePlanId?: number; dateFrom: string; dateTo: string; available?: number; stopSell?: boolean; rate?: string; currency?: string };
-type SentCall = { method: string; path: string; headers: Record<string, string>; updates: Update[] };
+type SentCall = { method: string; path: string; headers: Record<string, string>; updates: Update[]; dryRun?: boolean };
 type Reply = { status?: number; code?: string; message?: string; data?: Record<string, unknown>; retryAfter?: string } | "down";
 type Answer = Reply | undefined | Promise<Reply | undefined>;
 let calls: SentCall[] = [];
@@ -51,7 +51,7 @@ beforeEach(() => {
   answer = () => undefined;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
     const path = url.replace("https://api.zimmerstack.com/api/v1/connect-api/v1", "");
-    const c: SentCall = { method: init.method!, path, headers: init.headers as Record<string, string>, updates: init.body ? JSON.parse(init.body as string).updates : [] };
+    const c: SentCall = { method: init.method!, path, headers: init.headers as Record<string, string>, updates: init.body ? JSON.parse(init.body as string).updates : [], dryRun: !!init.body && JSON.parse(init.body as string).dryRun === true };
     calls.push(c);
     const a = (await answer(c)) ?? {};
     if (a === "down") throw new Error("connect ECONNREFUSED");
@@ -144,7 +144,12 @@ describe("sending to ZimmerStack", () => {
     for (const t of h.types) await prisma.priceCalendar.create({ data: { ratePlanId: h.plan.id, roomTypeId: t.id, date: day(3), price: 150 } });
     answer = (c) => (c.path === "/rates" && c.updates.some((u) => u.ratePlanId === 902) ? { status: 422, code: "RATE_OUT_OF_BAND", message: "rate plan 902: below the band" } : undefined);
     expect(await push(h)).toMatchObject({ status: "SENT" });
-    expect(puts("/restrictions").flatMap((c) => c.updates)).toEqual([{ ratePlanId: 901, dateFrom: iso(1), dateTo: iso(3), stopSell: false }]);
+    // Closed, not merely left alone: it may be open there from before, at an old price.
+    expect(puts("/restrictions").flatMap((c) => c.updates)).toEqual([
+      { ratePlanId: 902, dateFrom: iso(1), dateTo: iso(2), stopSell: true },
+      { ratePlanId: 902, dateFrom: iso(3), dateTo: iso(3), stopSell: true },
+      { ratePlanId: 901, dateFrom: iso(1), dateTo: iso(3), stopSell: false },
+    ]);
     expect(applied.at(-1)!.path).toBe("/restrictions");
 
     // A push that fails on the prices has closed what must close, and opened nothing.
@@ -155,6 +160,45 @@ describe("sending to ZimmerStack", () => {
     expect(puts("/restrictions").flatMap((c) => c.updates.map((u) => [u.ratePlanId, u.dateFrom, u.stopSell]))).toEqual([[901, iso(3), true], [902, iso(3), true]]);
   });
 
+  it("closes only the night whose price is refused", async () => {
+    const h = await hotel();
+    await prisma.priceCalendar.updateMany({ where: { ratePlanId: h.plan.id, roomTypeId: h.types[1].id, date: day(2) }, data: { price: 5 } });
+    answer = (c) => (c.path === "/rates" && c.updates.some((u) => u.rate === "5.00") ? { status: 422, code: "RATE_OUT_OF_BAND", message: "902 is below the band" } : undefined);
+    expect(await push(h)).toMatchObject({ status: "SENT" });
+    const landed = applied.filter((c) => c.path === "/restrictions").flatMap((c) => c.updates).filter((u) => u.ratePlanId === 902);
+    expect(landed.filter((u) => !u.stopSell)).toEqual([{ ratePlanId: 902, dateFrom: iso(1), dateTo: iso(1), stopSell: false }]);
+    expect(landed.filter((u) => u.stopSell).map((u) => u.dateFrom).sort()).toEqual([iso(2), iso(3)]);
+    expect(applied.filter((c) => c.path === "/rates").flatMap((c) => c.updates.map((u) => u.rate)).sort()).toEqual(["100.00", "200.00"]);
+  });
+
+  it("gives up looking for the bad nights after a while, and closes all that are in doubt", async () => {
+    const h = await hotel();
+    await prisma.priceCalendar.deleteMany({ where: { ratePlanId: h.plan.id } });
+    await prisma.priceCalendar.createMany({ data: Array.from({ length: 100 }, (_, i) => ({ ratePlanId: h.plan.id, roomTypeId: h.types[0].id, date: day(i + 1), price: 1 + i })) });
+    answer = (c) => (c.path === "/rates" ? { status: 422, code: "RATE_OUT_OF_BAND", message: "below the band" } : undefined);
+    await pushAvailabilityForLink({ enterpriseId, linkId: h.link.id, from: iso(1), days: 100 });
+    expect(puts("/rates").length).toBeLessThan(45);
+    const own = puts("/restrictions").flatMap((c) => c.updates).filter((u) => u.ratePlanId === 901);
+    expect(own.every((u) => u.stopSell)).toBe(true);
+    const closed = new Set(own.flatMap((u) => Array.from({ length: 100 }, (_, i) => iso(i + 1)).filter((d) => u.dateFrom <= d && d <= u.dateTo)));
+    expect(closed.size).toBe(100);
+  });
+
+  it("closes a night whose price a channel refused earlier", async () => {
+    const h = await hotel();
+    answer = (c) => {
+      if (c.path !== "/rates") return undefined;
+      return { data: c.dryRun ? { held: [{ ratePlanIds: [901], dateFrom: iso(2), dateTo: iso(2), reason: "too low" }] } : { batchId: "r", rejected: [{ cells: 1, error: "held: too low" }] } };
+    };
+    await push(h);
+    const own = puts("/restrictions").flatMap((c) => c.updates).filter((u) => u.ratePlanId === 901);
+    expect(own).toEqual([
+      { ratePlanId: 901, dateFrom: iso(3), dateTo: iso(3), stopSell: true },
+      { ratePlanId: 901, dateFrom: iso(2), dateTo: iso(2), stopSell: true },
+      { ratePlanId: 901, dateFrom: iso(1), dateTo: iso(1), stopSell: false },
+    ]);
+  });
+
   it("counts as landed only when every write has, and reports what was refused later", async () => {
     const h = await hotel();
     const state = async () => (await prisma.channelPushBatch.findFirstOrThrow({ where: { connectionId: h.connection.id } }));
@@ -162,7 +206,10 @@ describe("sending to ZimmerStack", () => {
     answer = (c) => ({ data: { status: c.path === "/batches/b3" ? "pending" : "landed" } });
     await checkPendingPushes(enterpriseId);
     expect((await state()).state).toBe("PENDING");
-    answer = (c) => ({ data: c.path === "/batches/b3" ? { status: "failed", parkedCells: 1, lastError: "Rate too low for this plan" } : { status: "landed" } });
+    answer = (c) => ({ data: c.path === "/batches/b3" ? { status: "failed", pendingCells: 2, parkedCells: 2, lastError: "from the price before" } : { status: "landed" } });
+    await checkPendingPushes(enterpriseId);
+    expect((await state()).state).toBe("PENDING");
+    answer = (c) => ({ data: c.path === "/batches/b3" ? { status: "failed", pendingCells: 0, parkedCells: 1, lastError: "Rate too low for this plan" } : { status: "landed" } });
     await checkPendingPushes(enterpriseId);
     expect(await state()).toMatchObject({ state: "PARTIAL", refusedSummary: "Rate too low for this plan" });
   });
@@ -287,6 +334,24 @@ describe("receiving from ZimmerStack", () => {
     await webhook(h, booking([room(412)], { version: 2 }), { type: "channel.booking.modified" });
     const reservations = await prisma.reservation.findMany({ where: { propertyId: h.property.id }, include: { assignments: true } });
     expect(Object.fromEntries(reservations.map((r) => [r.assignments[0].roomTypeId, r.status]))).toEqual({ [h.types[0].id]: "RESERVED", [h.types[1].id]: "CANCELLED" });
+  });
+
+  it("does not call a booking an overbooking because of its own reservations", async () => {
+    const h = await hotel();
+    await prisma.channelBookingDefaults.create({ data: { linkId: h.link.id, ratePlanId: h.plan.id } });
+    const flags = async () => (await stored(h)).map((b) => b.isOverbooking);
+    // Both rooms of the type.
+    await webhook(h, booking([room(412), room(412)]));
+    for (const b of await stored(h)) await convertInboundBooking(b.id);
+    await webhook(h, booking([room(412), room(412)]));
+    expect(await flags()).toEqual([false, false]);
+    await webhook(h, booking([room(412)], { version: 2 }), { type: "channel.booking.modified" });
+    expect(await flags()).toEqual([false, false]);
+    // A real one is still flagged.
+    await webhook(h, booking([room(412), room(412)], { id: 7002 }));
+    for (const b of await stored(h)) if (b.status !== "CONVERTED") await convertInboundBooking(b.id);
+    await webhook(h, booking([room(412), room(412)], { id: 7002, version: 2 }));
+    expect((await stored(h)).filter((b) => b.externalBookingId.startsWith("7002")).some((b) => b.isOverbooking)).toBe(true);
   });
 
   it("ignores the portal's test event and events that are not bookings, and flags day use", async () => {

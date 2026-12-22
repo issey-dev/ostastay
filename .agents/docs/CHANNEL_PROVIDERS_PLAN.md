@@ -283,9 +283,23 @@ Read from https://docs.zimmerstack.com/llms-full.txt on 2026-12-22. Tests:
 - **Phase 5 needs:** a picker from `fetchCatalog()`; go-live (`GET /readiness`, `POST /go-live`, and
   prices sent ahead with `X-ZS-Before-Go-Live`, which `push()` does not send).
 - **Unpriced nights are closed, per rate plan** (owner, 2026-12-22; `capabilities.unpricedNights`),
-  because ZimmerStack would sell them at the rate plan's standing price. Beds24 is unchanged. A
-  price that ZimmerStack accepts and refuses only later does not close its night; it is reported on
-  the push.
+  because ZimmerStack would sell them at the rate plan's standing price. Beds24 is unchanged.
+- **Nights whose price is refused are closed too** (found in the sandbox): left open they sell at
+  whatever price ZimmerStack had before. It refuses a price under a tenth or over ten times the rate
+  plan's standing price (`defaultRate`), so **standing prices must be realistic before a hotel is
+  mapped.** Those nights close in the same push. A price a channel refuses later closes at the next
+  push, when ZimmerStack answers that it is held.
+
+### Sandbox run (2026-12-22)
+
+Our real code against ZimmerStack's sandbox hotel, with a property test key: saving the key,
+connecting, the catalog, a 365-night push (about 22 s), closing and reopening nights, OTA and website
+bookings by the backup check, a change, cancellations, and a channel refusing prices. It led to three
+fixes: closing nights whose price is refused, a false overbooking alert (every channel manager), and
+reading a push as refused while its values were still on their way.
+
+Not run there: real webhook deliveries (they need a public address), going live (the sandbox hotel
+is always live), and a company key covering several hotels.
 
 ### Phase 5 as built
 

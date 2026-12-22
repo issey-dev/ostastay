@@ -58,20 +58,22 @@ async function resolveRoomType(connectionId: string, externalRoomId: string | nu
  * Would accepting this booking exceed what we actually have?
  *
  * Checks every night of the stay against the SAME availability calculation the rest of the
- * app uses. Note this asks about availability as it stands now — the booking itself is not
- * yet a Reservation, so it is not counted twice.
+ * app uses. A booking that is already a reservation must not count against itself, nor must the
+ * rooms its latest revision gave up: `ownReservationIds`.
  */
 async function detectOverbooking(opts: {
   propertyId: string;
   roomTypeId: string;
   arrival: Date;
   departure: Date;
+  ownReservationIds: string[];
 }): Promise<{ isOverbooking: boolean; note: string | null }> {
   const nights = await perNightTypeAvailability({
     propertyId: opts.propertyId,
     roomTypeId: opts.roomTypeId,
     startDate: opts.arrival,
     endDate: opts.departure,
+    excludeReservationIds: opts.ownReservationIds,
   });
 
   const full = nights.filter((n) => n.available <= 0);
@@ -84,6 +86,24 @@ async function detectOverbooking(opts: {
         ? `No rooms of this type are available for any night of this stay (${full.length} night(s))`
         : `No rooms of this type are available on ${full.map((n) => n.date).join(", ")}`,
   };
+}
+
+/** The reservations already made for this booking, and for rooms its latest revision no longer has. */
+async function ownReservations(connectionId: string, parsed: ParsedBooking): Promise<string[]> {
+  const { group } = parsed;
+  const kept = group ? Array.from({ length: group.size }, (_, i) => roomBookingId(group.id, i)) : [];
+  const rows = await prisma.channelInboundBooking.findMany({
+    where: {
+      connectionId,
+      reservationId: { not: null },
+      OR: [
+        { externalBookingId: parsed.externalBookingId! },
+        ...(group ? [{ externalBookingId: { startsWith: `${group.id}#`, notIn: kept } }] : []),
+      ],
+    },
+    select: { reservationId: true },
+  });
+  return rows.map((r) => r.reservationId!);
 }
 
 /**
@@ -140,6 +160,7 @@ export async function ingestBooking(opts: {
       roomTypeId: mapping.roomTypeId,
       arrival: parsed.arrival,
       departure: parsed.departure,
+      ownReservationIds: await ownReservations(connectionId, parsed),
     });
   }
 
