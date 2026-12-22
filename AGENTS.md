@@ -44,6 +44,7 @@ Everything is in `.agents/docs/`. The only markdown at the repository root is th
 | `src/lib/transport/**`, the Night Audit transport pass, `ReservationTransport` | Transportation module |
 | `src/lib/channels/**`, availability pushed outside the PMS | Hub level and Channel Manager (rule D-7) |
 | Reservation status (Tentative, options), Group Blocks for Sources, sell limits, commission, booking markers, capabilities, `/api/agent/**` | Agent Portal and Agent API |
+| Green Tax, MIRA, guest title / gender / ID type, nationality and country lists, `src/lib/mira/**` | MIRA guest registration |
 | Reports | Daily Reports rework |
 | Client Relations (profiles) | Profiles redesign |
 | Page headers, toasts, list tables, dialogs | Desktop polish |

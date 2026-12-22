@@ -1,6 +1,6 @@
 import { COUNTRIES, findCountry } from "@/lib/countries"
 
-// Nationalities as the app offers them: the master ISO 3166-1 list (src/lib/countries.ts),
+// Nationalities as the app offers them: the master list, MIRA's (src/lib/countries.ts),
 // the same for every enterprise and property with nothing to configure, plus the
 // enterprise's own changes — kept as its NATIONALITY SystemCode rows (Hub > Enterprise >
 // Guest Lists > Nationalities):
@@ -18,7 +18,9 @@ export type NationalityOption = {
   /** "Maldives" — for a country field (address, issuing country). An added entry uses its name. */
   country: string
   alpha3: string | null
-  /** A master (ISO) entry, as opposed to one the enterprise added. */
+  /** Other names for the entry (MIRA's alternatives), for search. */
+  aliases: string[]
+  /** A master (MIRA list) entry, as opposed to one the enterprise added. */
   standard: boolean
   /** The enterprise renamed this standard entry. */
   renamed: boolean
@@ -35,6 +37,7 @@ export function buildNationalities(overrides: NationalityOverride[] = []): Natio
       nationality: rename || c.nationality,
       country: c.name,
       alpha3: c.alpha3,
+      aliases: c.aliases ?? [],
       standard: true,
       renamed: !!rename && rename !== c.nationality,
     }
@@ -42,7 +45,7 @@ export function buildNationalities(overrides: NationalityOverride[] = []): Natio
   const masterCodes = new Set(COUNTRIES.map((c) => c.alpha2))
   const added: NationalityOption[] = [...active.entries()]
     .filter(([code]) => !masterCodes.has(code))
-    .map(([code, value]) => ({ code, nationality: value, country: value, alpha3: null, standard: false, renamed: false }))
+    .map(([code, value]) => ({ code, nationality: value, country: value, alpha3: null, aliases: [], standard: false, renamed: false }))
   return [...standard, ...added].sort((a, b) => a.nationality.localeCompare(b.nationality))
 }
 

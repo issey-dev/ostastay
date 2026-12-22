@@ -103,6 +103,7 @@
 - Channel bookings changed or cancelled after they became a reservation (2026-11-23)
 - ZimmerStack: a licensed add-on on the Uppsolut partner account (2026-11-23)
 - Channel bookings never store card details (2026-11-23)
+- MIRA guest registration: API and CSV (2026-12-21)
 
 ---
 
@@ -1011,8 +1012,8 @@ The structure is in the Hub setup section of [DEV_LOG.md](DEV_LOG.md). The owner
 ## Nationalities and job functions (2026-09-25)
 
 - **Nationality is a master list, not setup.** Every country is ready-made: ISO 3166-1 alpha-2
-  is what every nationality and country field stores; alpha-3 is the passport code
-  (`src/lib/countries.ts`). An enterprise may rename an entry or add its own
+  is what every nationality and country field stores (`src/lib/countries.ts`). Since
+  2026-12-22 the list is MIRA's (see "MIRA guest registration"). An enterprise may rename an entry or add its own
   (`src/lib/nationalities.ts`). One picker, `NationalitySelect`, serves every nationality and
   country field.
 - **Job functions are a fixed list** (`src/lib/job-functions.ts`), picked on the People form.
@@ -1103,12 +1104,12 @@ The rules are in the Mobile polish section of [DEV_LOG.md](DEV_LOG.md). Rulings 
 - **Every guest on the booking gets a registration number**, the primary and every accompanying
   guest, **including exempt guests**. A guest added to an in-house stay later is numbered at the
   next End of Day.
-- **Exempt from Green Tax:** under the exemption age (default 2) at check-in, Maldivian, or a
-  work-permit holder (any identification document flagged "Work permit"). The profile's "Green
-  Tax Exempt" box ticks itself for these, locked, with the reason. A manual tick exists for any
-  other case.
-- **The automatic reasons are worked out every time, never stored**
-  (`src/lib/green-tax-exemption.ts`). `Profile.greenTaxExempt` is the manual tick only.
+- **Exempt from Green Tax:** under the exemption age (default 2) at check-in, or a guest whose
+  profile Green Tax category is 2 (Maldivian) or 3 (not subject, other than Maldivians). The
+  category replaces the old "Green Tax exempt" tick and the work-permit tick on identification
+  documents (2026-12-21: see "MIRA guest registration").
+- **Infant (category 4) is worked out every time from the date of birth, never stored**
+  (`src/lib/green-tax-exemption.ts`).
 - **Posting is per person:** the booking's head counts **less the exempt named guests**
   (`greenTaxPax`). An exempt minor comes off children, anyone else off adults; each falls back
   to the other when used up; never below zero. A named infant comes off only if the booking did
@@ -1343,3 +1344,61 @@ bookings alike.
   They are stripped on arrival.
 - Only a marker that a card (or virtual card) was supplied is kept, so the desk knows to collect
   payment from the OTA or the guest outside the PMS.
+
+## MIRA guest registration: API and CSV (2026-12-21)
+
+- **MIRA takes guest registrations two ways, and the app offers both:** a direct connection to
+  MIRA's API, and a CSV export from the Reports module.
+- **Green Tax category is stored on the guest profile** as 1, 2 or 3 (MIRA's codes): 1 =
+  subject to Green Tax (the default), 2 = Maldivian (picked automatically when the nationality
+  is Maldivian), 3 = not subject, other than Maldivians. **4 = under the exemption age is never
+  stored:** it is worked out from the date of birth at check-in, using the property's exemption
+  age setting (default 2), and overrides the stored category.
+- **Title is Mr, Mrs or Ms only; gender is Male or Female only; identification type is
+  Passport, National ID, Visa, Driver's license or Other only.** Fixed lists
+  (`src/lib/guest-lists.ts`), not editable per enterprise and not in Hub Guest Lists. Sent to
+  MIRA as text ("Mr", "Male"). Gender fills in from the title (Mr → Male; Mrs, Ms → Female). A missing value does
+  not block saving a profile; it is flagged on the Missing Profile Information report and holds
+  back that guest's MIRA submission. Existing titles outside the list are cleared and flagged.
+- **Booking method:** the travel agent's; if it has none, the source profile's; with neither,
+  FIT. MIRA's ids: 1 Foreign tour operator, 2 Local tour operator, 3 Direct booking, 4 FIT,
+  5 Online travel agent.
+- **Booking reference** sent to MIRA is our confirmation number. **External Id** is our
+  registration's id. **VIP** is Yes when the profile has a VIP level.
+- **Visa category (`visaCategoryId`) is the Green Tax category, 1 to 4** (2026-12-22, from
+  MIRA's API spec: the GuestRequest has no other category field, and the CSV's "Category" column
+  sits in its place). The identification type is not sent. "Test connection" in the Hub shows
+  MIRA's own visa category list next to ours, to confirm.
+- **The CSV is MIRA's "GuestUploadTemplate"**: 18 columns in its order, dates DD/MM/YY, times
+  H:mm:ss, nationality and residence as MIRA's country names (upper case). Flights are
+  API-only.
+- **The API: we push to MIRA** (owner, 2026-12-22) — MIRA's MGIS Taxpayer Integration API, with
+  the API key MIRA issues to the establishment (`Authorization: ApiKey <key>`). One key per
+  property, saved encrypted in Hub › the property › Green Tax, with MIRA's address (the UAT
+  address `https://api-uat.mgis.gov.mv` until MIRA gives the live one).
+- **What is sent:** each guest registration, once it has everything MIRA needs (until then it
+  is "incomplete", with the list), and again whenever what MIRA would get changes (check-out,
+  a corrected profile, a renumbering). Check-out is left empty until the guest has actually
+  left. Stays that checked out before the connection's "send from" date are not sent.
+  Automatic sending runs every few minutes when switched on; "Send now" sends at once.
+- **MIRA cannot edit a guest's name or ID number.** When either changes after a send, the old
+  MIRA record is cancelled and the guest is registered again under External Id `<id>~2` (then
+  `~3`…). A registration removed in the Hub is cancelled at MIRA. Cancellations are retried
+  until MIRA takes them (at most 20 tries, then shown as "cancel it in MGIS").
+- **A guest is sent once they have checked in.** MIRA refuses a check-in in the future
+  (UAT, 2026-12-22), so a guest whose check-in time is still ahead waits for a later run.
+- **Country of residence** is the country on the guest's primary address.
+- **Flight numbers:** the transportation booking's flight number first, else the carrier code on
+  the reservation's pickup (arrival) or drop-off (departure).
+- **The nationality and country list is MIRA's nationality list** (owner, 2026-12-22, MIRA's
+  "nationality-list.csv"): one entry per MIRA code (247), with MIRA's country name and
+  nationality name; where MIRA lists a code under several names, the first is shown and the
+  others are searchable. Fields still store the alpha-2 code (Kosovo XK; MIRA's historic
+  France Metropolitan, Netherlands Antilles, Yugoslavia, Zaire as FX, AN, YU, ZR); MIRA gets
+  the alpha-3 code. One correction to MIRA's file: Dominica's nationality is "Dominican", not
+  "Norwegian". The phone-number country list keeps the full ISO list.
+- **Territories MIRA does not list are not offered**, and values on them were moved to the
+  country MIRA reports them under: Jersey, Isle of Man → United Kingdom; Åland → Finland;
+  St. Martin → France; Curaçao, Sint Maarten, Caribbean Netherlands → Netherlands. Such a code
+  arriving later (a channel booking, a passport's RKS for Kosovo) still resolves the same way.
+  An enterprise-added nationality has no MIRA code and is flagged as missing.

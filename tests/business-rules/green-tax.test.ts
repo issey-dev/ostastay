@@ -52,7 +52,7 @@ async function setupCheckedInReservation(opts: {
   baseOccupancy?: number;
   /** The primary guest's nationality, and named accompanying guests (Green Tax per person). */
   primaryNationality?: string;
-  accompanying?: Array<{ nationality?: string; dateOfBirth?: Date; greenTaxExempt?: boolean }>;
+  accompanying?: Array<{ nationality?: string; dateOfBirth?: Date; greenTaxCategory?: number }>;
 }) {
   const osta = await prisma.enterprise.upsert({
     where: { slug: "test-osta" },
@@ -192,8 +192,8 @@ describe("Green Tax nightly posting (night-audit/run)", () => {
     expect(gtxItem!.serviceChargeAmount).toBe(0);
   });
 
-  // Owner, 2026-09-25: Green Tax is per person. A Maldivian (or permit holder, infant,
-  // ticked) guest on the booking pays none; the others on the same booking still do.
+  // Owner, 2026-09-25: Green Tax is per person. A Maldivian (or category 3, infant)
+  // guest on the booking pays none; the others on the same booking still do.
   it("takes exempt named guests off the Green Tax head count, and only them", async () => {
     const { propertyId, folioId, adminId } = await setupCheckedInReservation({
       slug: "test-greentax-per-guest",
@@ -205,7 +205,7 @@ describe("Green Tax nightly posting (night-audit/run)", () => {
       primaryNationality: "MV", // exempt: Maldivian
       accompanying: [
         { nationality: "GB" }, // pays
-        { nationality: "DE", greenTaxExempt: true }, // exempt: ticked by hand
+        { nationality: "DE", greenTaxCategory: 3 }, // exempt: category 3, not subject
       ],
     });
 

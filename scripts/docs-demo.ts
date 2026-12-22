@@ -187,9 +187,6 @@ async function main() {
 
   // ── Guest lists (enterprise-wide) ─────────────────────────────────────────────────
   const guestLists = [
-    ["GENDER", "M", "Male"], ["GENDER", "F", "Female"],
-    ["TITLE", "MR", "Mr"], ["TITLE", "MRS", "Mrs"], ["TITLE", "MS", "Ms"], ["TITLE", "DR", "Dr"],
-    ["ID_TYPE", "PASSPORT", "Passport"], ["ID_TYPE", "NID", "National ID card"],
     ["CLASSIFICATION", "REGULAR", "Regular"], ["CLASSIFICATION", "REPEAT", "Repeat guest"], ["CLASSIFICATION", "CORPORATE", "Corporate"],
     ["VIP_LEVEL", "SILVER", "Silver"], ["VIP_LEVEL", "GOLD", "Gold"], ["VIP_LEVEL", "PLATINUM", "Platinum"],
     ["DIETARY_REQ", "VEGETARIAN", "Vegetarian"], ["DIETARY_REQ", "VEGAN", "Vegan"], ["DIETARY_REQ", "GLUTEN_FREE", "Gluten-free"],

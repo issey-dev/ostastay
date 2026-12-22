@@ -17,8 +17,8 @@ export type Release = {
 
 export const RELEASES: Release[] = [
   {
-    version: "9.11.0",
-    date: "2026-11-23",
+    version: "9.13.0",
+    date: "2026-12-22",
     highlights: "When a booking site cancels or changes a booking that is already a reservation, the system now follows it: safe cancellations happen by themselves, everything else is shown on the reservation for the desk.",
     new: [
       "A booking site's cancellation is applied automatically when nothing has happened on the reservation yet: no check-in, no payment or charge on the folio, no change by staff, no Spa, Excursion or Transfer booking and no cancellation fee. You get a notification.",
@@ -29,6 +29,22 @@ export const RELEASES: Release[] = [
       "Bookings from a booking site that are still waiting to become reservations now keep their room off sale on the other booking sites, so the same room cannot be sold twice.",
       "While a booking site's change waits for the desk, its new nights are kept off sale too.",
       "Payment card details sent with online bookings are never stored. The booking only shows that a card was supplied, so the payment is collected outside the system.",
+    ],
+  },
+  {
+    version: "9.12.0",
+    date: "2026-12-22",
+    highlights: "Guest registrations can go straight to MIRA's Maldives Guest Information System, and guest details now follow what MIRA asks for.",
+    new: [
+      "A MIRA connection on each property's Green Tax page: save the API key from MGIS, test it, and new and changed guest registrations are sent to MIRA automatically. Guests MIRA refuses are listed with MIRA's reason.",
+      "A MIRA Guest Upload report (Reports › Financial) that downloads as MIRA's upload template, ready to upload.",
+      "Each guest profile has a Green Tax category: subject to Green Tax, Maldivian (set from the nationality), or not subject. Guests under the exemption age are worked out at check-in.",
+    ],
+    improved: [
+      "Title is Mr, Mrs or Ms; gender is Male or Female; and the ID type is Passport, National ID, Visa, Driver's license or Other. Choosing a title fills in the gender. Other titles were cleared, so those guests show as missing a title.",
+      "Nationality and country use MIRA's list and names. A country MIRA knows by more than one name can be found by any of them. Jersey, the Isle of Man, Åland, St. Martin, Curaçao, Sint Maarten and the Caribbean Netherlands are recorded as the country MIRA reports them under.",
+      "The Missing Profile Information report also flags a missing title or gender, and the booking method falls back to the source when the travel agent has none.",
+      "Correcting a guest's name or ID number after it was sent, or removing a registration, cancels the old record at MIRA.",
     ],
   },
   {

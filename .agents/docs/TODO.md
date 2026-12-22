@@ -21,6 +21,17 @@ Plan: [NOTIFICATIONS_PLAN.md](NOTIFICATIONS_PLAN.md).
 - [ ] Production needs the three `VAPID_*` variables in the VPS `.env`; until then the phone
   toggle is hidden.
 
+### MIRA guest registration (9.12.0)
+
+Dev log: "MIRA guest registration".
+
+- [ ] The live MGIS address from MIRA (tested on UAT with a real key, 2026-12-22).
+- [ ] Six test guests (name SHAREEF EHAAB, Reg No 9001, 9002, 9010–9012) are still active on
+  MGIS UAT. Cancel them in MGIS once UAT is no longer needed (added 2026-12-22).
+- [ ] MIRA's API country list also has SCG (Serbia and Montenegro), which its nationality file
+  lacks; add it if a guest ever needs it (added 2026-12-22).
+- [ ] Cron must call `/api/jobs/run` often enough for MGIS's 24-hour rule (job `mira-guest-sync`).
+
 ### Marketing site migration — not started
 
 Plan: [MARKETING_SITE_MIGRATION_PLAN.md](MARKETING_SITE_MIGRATION_PLAN.md). The four marketing
@@ -117,7 +128,7 @@ checks and the quote.
   environment.
 - [ ] Deferred by the owner: a per-transaction tax inclusive/exclusive override (the property
   level toggle exists). Do not build unless asked.
-- [ ] Green Tax: the profile form uses exemption age 2 for its automatic tick; posting uses the
+- [ ] Green Tax: the profile form uses exemption age 2 for its category 4 hint; posting uses the
   property's `greenTaxExemptAge`. They differ only if a property changes the age.
 - [ ] Green Tax: Booking API quotes assume every guest pays; Night Audit posts per person, so the
   folio can be lower than the quote.
@@ -164,7 +175,7 @@ checks and the quote.
 
 ### Channel manager
 
-- [ ] After deploying 9.11.0, run the card-data scrub on production once (dry run, then `--apply`;
+- [ ] After deploying 9.13.0, run the card-data scrub on production once (dry run, then `--apply`;
   commands in DEPLOY.md, "Removing card data from channel bookings") to strip card data from
   channel bookings and logs stored before the no-card-data rule.
 - [ ] Beds24 card data is not fully confirmed: its V2 spec lists `stripeToken` / `pcibookingToken`

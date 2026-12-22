@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireSession, requirePermission, assertProfileAccess, toErrorResponse } from "@/lib/scope";
+import { normalizeIdType } from "@/lib/guest-lists";
 
 async function loadOwnRow(upid: string, id: string) {
   const row = await prisma.profileDocument.findUnique({ where: { id } });
@@ -24,7 +25,8 @@ export async function PUT(
     }
 
     const body = await request.json();
-    const documentType = body.documentType ?? existing.documentType;
+    // Fixed list (src/lib/guest-lists.ts); an unknown type is stored as OTHER.
+    const documentType = body.documentType !== undefined ? normalizeIdType(body.documentType) : existing.documentType;
     const documentNumber = body.documentNumber ?? existing.documentNumber;
     if (!documentType || !documentNumber) {
       return NextResponse.json({ error: "Document type and number are required" }, { status: 400 });
@@ -43,7 +45,6 @@ export async function PUT(
         issuingCountry: body.issuingCountry !== undefined ? body.issuingCountry : existing.issuingCountry,
         expiryDate: body.expiryDate !== undefined ? (body.expiryDate ? new Date(body.expiryDate) : null) : existing.expiryDate,
         isPrimary: body.isPrimary !== undefined ? !!body.isPrimary : existing.isPrimary,
-        isWorkPermit: body.isWorkPermit !== undefined ? !!body.isWorkPermit : existing.isWorkPermit,
       },
     });
     return NextResponse.json(updated);

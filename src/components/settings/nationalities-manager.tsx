@@ -18,7 +18,7 @@ import { invalidateSystemCodeCache } from "@/components/ui/system-code-select"
 import { toast } from "@/lib/toast"
 
 // The enterprise's nationality list (Hub > Enterprise > Guest Lists). Every country is
-// already there — the master ISO 3166-1 list with flags (src/lib/countries.ts) — so there
+// already there — the master list (MIRA's) with flags (src/lib/countries.ts) — so there
 // is nothing to set up. The enterprise can rename a standard entry, or add its own (e.g.
 // "Stateless"); both are its NATIONALITY SystemCode rows (src/lib/nationalities.ts).
 
@@ -115,8 +115,9 @@ export function NationalitiesManager({ canEdit }: { canEdit: boolean }) {
   return (
     <div className="space-y-5">
       <p className="text-sm text-muted-foreground">
-        Every country is already here, with its flag — the international ISO 3166-1 list, the same for every property. You
-        can rename one for this enterprise, or add your own.
+        Every country is already here, with its flag: MIRA&apos;s nationality list for Green Tax guest registration, with
+        MIRA&apos;s names, the same for every property. You can rename one for this enterprise, or add your own (MIRA
+        won&apos;t know an added one).
       </p>
 
       {canEdit && (

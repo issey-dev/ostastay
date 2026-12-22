@@ -27,7 +27,7 @@ import { CountryFlag, CountryLabel } from "@/components/ui/country-flag"
 import { useSystemCodeLabels } from "@/hooks/use-system-code-labels"
 import { ContactLink } from "@/components/ui/contact-link"
 import { cn } from "@/lib/utils"
-import { greenTaxExemptReason, EXEMPT_REASON_LABELS } from "@/lib/green-tax-exemption"
+import { greenTaxCategoryOn, GREEN_TAX_CATEGORY_LABELS } from "@/lib/green-tax-exemption"
 
 const PROFILE_TYPE_LABELS: Record<string, string> = {
   GUEST: "Guest", COMPANY: "Company", TRAVEL_AGENT: "Travel agent", SOURCE: "Source", STAFF: "Staff",
@@ -287,10 +287,10 @@ function ProfileDetailPage({ params }: { params: Promise<{ upid: string }> }) {
   // Marketing / compliance switches — only the ones that are ON are worth a line.
   const flags = [
     profile.marketingOptIn && "On the mail list",
-    // Same rule as posting: under 2, Maldivian, work permit, or ticked by hand.
-    (() => {
-      const reason = greenTaxExemptReason(profile, new Date(), 2)
-      return reason ? `Green Tax exempt (${EXEMPT_REASON_LABELS[reason].toLowerCase()})` : null
+    // Same rule as posting: the stored category, or 4 while under the exemption age.
+    isIndividual && (() => {
+      const c = greenTaxCategoryOn(profile, new Date(), 2)
+      return `Green Tax category ${c} (${GREEN_TAX_CATEGORY_LABELS[c].toLowerCase()})`
     })(),
     profile.isIncognito && "Incognito",
   ].filter(Boolean) as string[]
@@ -308,7 +308,7 @@ function ProfileDetailPage({ params }: { params: Promise<{ upid: string }> }) {
   const hasBilling = billingEntries.some(([, v]) => filled(v))
 
   // The personal details a front desk usually wants and a profile often lacks.
-  const missingPersonal = isIndividual && (!profile.gender || !profile.dateOfBirth || !profile.nationality || !profile.preferredLanguage)
+  const missingPersonal = isIndividual && (!profile.title || !profile.gender || !profile.dateOfBirth || !profile.nationality || !profile.preferredLanguage)
 
   const renderStayRow = (r: StayRecord) => (
     <div key={r.id} className="rounded-md border p-3">
@@ -741,7 +741,6 @@ function ProfileDetailPage({ params }: { params: Promise<{ upid: string }> }) {
                             </span>
                           )}
                           {d.expiryDate && <span className="text-muted-foreground">· expires {fmtDate(d.expiryDate)}</span>}
-                          {d.isWorkPermit && <Badge variant="outline">Work permit</Badge>}
                           {d.isPrimary && <span title="Primary"><GoldStar className="h-3.5 w-3.5" /></span>}
                         </li>
                       ))}

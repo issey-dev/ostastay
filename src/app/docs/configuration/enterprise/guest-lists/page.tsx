@@ -8,34 +8,47 @@ export default function GuestLists() {
     <>
       <DocTitle
         title="Guest lists"
-        lead="The drop-down lists on a guest profile: nationalities, titles, ID types, VIP levels and more. Shared by every property, because a guest profile is."
+        lead="The drop-down lists on a guest profile: nationalities, VIP levels and more. Shared by every property, because a guest profile is."
       />
       <Where path="Hub › Enterprise › Guest Lists" who="Property Setup (create and update to edit)" />
 
       <H2>Nationalities</H2>
       <p>
-        Already complete: every country, with its flag. It feeds nationality, address country and document-issuing country everywhere.
+        Already complete: the country and nationality list MIRA uses for Green Tax guest registration, with MIRA&apos;s names and a flag
+        for each. It feeds nationality, address country and document-issuing country everywhere, so every guest&apos;s nationality is one
+        MIRA accepts. Where MIRA knows a country by more than one name (Ivory Coast, Cote d&apos;Ivoire), searching any of them finds it.
         There is nothing to set up, but you can:
       </p>
       <ul>
         <li><strong>Rename</strong> an entry to the wording your guests or authorities expect. The reset icon restores the standard name.</li>
-        <li>Add your own entry with a 2–3 letter <strong>Code</strong> that is not already a country code and a <strong>Nationality</strong> label, then choose <strong>Add nationality</strong>. Only entries you added can be removed.</li>
+        <li>Add your own entry with a 2–3 letter <strong>Code</strong> that is not already a country code and a <strong>Nationality</strong> label, then choose <strong>Add nationality</strong>. Only entries you added can be removed. MIRA doesn&apos;t know an added entry, so a guest with one is held back from MIRA as missing a nationality.</li>
       </ul>
+
+      <H2>Fixed lists</H2>
+      <p>
+        Title, gender and identification type are the same for every enterprise and can&apos;t be changed, because MIRA accepts only
+        these values for Green Tax guest registration:
+      </p>
+      <Table
+        head={["List", "Entries"]}
+        rows={[
+          ["Title", "Mr, Mrs, Ms."],
+          ["Gender", "Male, Female. Picking a title fills in the gender when it is empty."],
+          ["Identification type", "Passport, National ID, Visa, Driver's license, Other."],
+        ]}
+      />
 
       <H2>Guest profile lists</H2>
       <Callout title="These start empty" tone="warn">
         <p>
-          A new enterprise has no titles, genders, ID types or VIP levels. The matching drop-downs on guest profiles stay empty until
-          you fill these lists, so do it before your front office starts creating profiles.
+          A new enterprise has no classifications or VIP levels. The matching drop-downs on guest profiles stay empty until you fill
+          these lists, so do it before your front office starts creating profiles.
         </p>
       </Callout>
-      <Shot name="ent-guest-lists" alt="The Guest Lists page: nationalities, and tabs for gender, title, ID type, classification, VIP level, dietary requirements and preferences." />
+      <Shot name="ent-guest-lists" alt="The Guest Lists page: nationalities, and tabs for classification, VIP level, dietary requirements and preferences." />
       <Table
         head={["Tab", "Typical entries"]}
         rows={[
-          ["Gender", "Male, Female."],
-          ["Title", "Mr, Mrs, Ms, Dr."],
-          ["ID / document type", "Passport, National ID card, Driving licence."],
           ["Profile classification", "Regular, Repeat guest, Corporate."],
           ["VIP level", "Silver, Gold, Platinum."],
           ["Dietary requirements", "Vegetarian, Vegan, Gluten-free, Halal."],

@@ -91,12 +91,19 @@ describe("Dropdown lists — per property vs enterprise", () => {
 
   it("keeps an enterprise list at enterprise level, unique there", async () => {
     // A propertyId sent with an enterprise list is ignored — the list is the enterprise's.
-    expect((await send(adminId, "POST", { category: "GENDER", propertyId: beachId, code: "X", value: "Other" })).status).toBe(200);
-    const row = await prisma.systemCode.findFirstOrThrow({ where: { enterpriseId, category: "GENDER", code: "X" } });
+    expect((await send(adminId, "POST", { category: "VIP_LEVEL", propertyId: beachId, code: "X", value: "Other" })).status).toBe(200);
+    const row = await prisma.systemCode.findFirstOrThrow({ where: { enterpriseId, category: "VIP_LEVEL", code: "X" } });
     expect(row.propertyId).toBeNull();
-    expect((await send(adminId, "POST", { category: "GENDER", code: "X", value: "Again" })).status).toBe(400);
+    expect((await send(adminId, "POST", { category: "VIP_LEVEL", code: "X", value: "Again" })).status).toBe(400);
     // ...and every property's staff read the same one.
-    expect(await codesOf(await get(lagoonAdminId, { category: "GENDER" }))).toEqual(["X"]);
+    expect(await codesOf(await get(lagoonAdminId, { category: "VIP_LEVEL" }))).toEqual(["X"]);
+  });
+
+  it("refuses the fixed lists: title, gender and ID type (owner, 2026-12-21)", async () => {
+    for (const category of ["TITLE", "GENDER", "ID_TYPE"]) {
+      expect((await send(adminId, "POST", { category, code: "DR", value: "Dr" })).status).toBe(400);
+    }
+    expect(await prisma.systemCode.count({ where: { enterpriseId, category: { in: ["TITLE", "GENDER", "ID_TYPE"] } } })).toBe(0);
   });
 
   it("lets a single-property admin edit their own property's lists only — never an enterprise list", async () => {
@@ -110,14 +117,14 @@ describe("Dropdown lists — per property vs enterprise", () => {
     expect((await send(lagoonAdminId, "PUT", [{ id: beachRow.id, sortOrder: 9, isActive: true, value: "Hijacked" }])).status).toBe(403);
     expect((await prisma.systemCode.findUniqueOrThrow({ where: { id: beachRow.id } })).value).toBe("Sunset dinner");
 
-    const genderRow = await prisma.systemCode.findFirstOrThrow({ where: { enterpriseId, category: "GENDER", code: "X" } });
-    expect((await send(lagoonAdminId, "PUT", { id: genderRow.id, value: "Hijacked" })).status).toBe(403);
+    const vipRow = await prisma.systemCode.findFirstOrThrow({ where: { enterpriseId, category: "VIP_LEVEL", code: "X" } });
+    expect((await send(lagoonAdminId, "PUT", { id: vipRow.id, value: "Hijacked" })).status).toBe(403);
   });
 
   it("lists everything a page can show: the enterprise's lists plus the given property's", async () => {
     const res = await get(adminId, { propertyId: lagoonId });
     const rows = (await res.json()) as { category: string; code: string; propertyId: string | null }[];
-    expect(rows.some((r) => r.category === "GENDER")).toBe(true);
+    expect(rows.some((r) => r.category === "VIP_LEVEL")).toBe(true);
     expect(rows.some((r) => r.category === "SPECIAL_REQUEST" && r.propertyId === lagoonId)).toBe(true);
     expect(rows.some((r) => r.propertyId === beachId)).toBe(false);
   });

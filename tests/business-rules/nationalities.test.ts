@@ -19,8 +19,8 @@ describe("The master list", () => {
     expect(alpha2For("GBD")).toBe("GB");
   });
 
-  it("covers ISO 3166-1 with unique alpha-2 and alpha-3 codes, a name and a nationality each", () => {
-    expect(COUNTRIES.length).toBe(250);
+  it("is MIRA's list: unique alpha-2 and alpha-3 codes, a name and a nationality each", () => {
+    expect(COUNTRIES.length).toBe(247);
     expect(new Set(COUNTRIES.map((c) => c.alpha2)).size).toBe(COUNTRIES.length);
     expect(new Set(COUNTRIES.map((c) => c.alpha3)).size).toBe(COUNTRIES.length);
     for (const c of COUNTRIES) {
@@ -31,10 +31,11 @@ describe("The master list", () => {
     }
   });
 
-  it("has a flag for every country", () => {
+  it("has a flag for every country, except MIRA's historic entries", () => {
     const flags = Flags as unknown as Record<string, unknown>;
     const missing = COUNTRIES.filter((c) => !flags[c.alpha2]).map((c) => c.alpha2);
-    expect(missing).toEqual([]);
+    // France Metropolitan, Netherlands Antilles, Yugoslavia, Zaire: no longer countries.
+    expect(missing.sort()).toEqual(["AN", "FX", "YU", "ZR"]);
   });
 
   it("resolves a code, a passport's alpha-3, a country name or a nationality to the same country", () => {

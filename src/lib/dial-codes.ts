@@ -1,8 +1,8 @@
 // International calling codes (ITU-T E.164) keyed by the same ISO 3166-1 alpha-2 codes as
-// src/lib/countries.ts. Digits only, no "+". NANP territories that share +1 carry their
+// src/lib/countries.ts (its full ISO list, not the MIRA nationality list). Digits only, no "+". NANP territories that share +1 carry their
 // area code too ("1242" = Bahamas) so a stored number is matched to the right flag; plain
 // "1" resolves to the United States.
-import { COUNTRIES } from "@/lib/countries"
+import { ISO_COUNTRIES } from "@/lib/countries"
 
 export const DIAL_CODES: Record<string, string> = {
   AD: "376", AE: "971", AF: "93", AG: "1268", AI: "1264", AL: "355", AM: "374", AO: "244", AQ: "672",
@@ -39,7 +39,7 @@ export type DialOption = { alpha2: string; name: string; dial: string }
 
 /** Every country with a calling code, A–Z by name. Territories sharing a code with their
  *  parent (Åland, Jersey…) are still listed so the flag a guest expects is there. */
-export const DIAL_OPTIONS: DialOption[] = COUNTRIES.filter((c) => DIAL_CODES[c.alpha2] && c.alpha2 !== "AQ" && c.alpha2 !== "BV" && c.alpha2 !== "HM" && c.alpha2 !== "UM")
+export const DIAL_OPTIONS: DialOption[] = ISO_COUNTRIES.filter((c) => DIAL_CODES[c.alpha2] && c.alpha2 !== "AQ" && c.alpha2 !== "BV" && c.alpha2 !== "HM" && c.alpha2 !== "UM")
   .map((c) => ({ alpha2: c.alpha2, name: c.name, dial: DIAL_CODES[c.alpha2] }))
   .sort((a, b) => a.name.localeCompare(b.name))
 

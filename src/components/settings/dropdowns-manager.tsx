@@ -42,11 +42,9 @@ export type DropdownCategory = { code: string; label: string }
 // room-feature lists are each PROPERTY's own (Hub > the property > Reservations /
 // Inventory) — see src/lib/system-code-scope.ts. Every page instantiates the same
 // DropdownsManager with a different `categories` prop (and a `propertyId` for a property
-// list) rather than forking the component.
+// list) rather than forking the component. Title, Gender and ID type are fixed lists, not
+// managed here (src/lib/guest-lists.ts).
 export const PROFILE_LOV_CATEGORIES: DropdownCategory[] = [
-  { code: "GENDER",      label: "Gender" },
-  { code: "TITLE",       label: "Title (Mr, Mrs)" },
-  { code: "ID_TYPE",     label: "ID / document type" },
   { code: "CLASSIFICATION", label: "Profile classification" },
   { code: "VIP_LEVEL",   label: "VIP level" },
   { code: "DIETARY_REQ", label: "Dietary requirements" },

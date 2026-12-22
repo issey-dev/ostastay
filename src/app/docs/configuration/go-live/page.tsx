@@ -24,7 +24,7 @@ export default function GoLive() {
         <Check>Every member of staff has their own account, with the right roles and work location. Email addresses are in lower case.</Check>
         <Check>Only the people who need it have Property Setup, Users &amp; Access or Integrations.</Check>
         <Check>Outgoing email is saved, and a test email arrived (and not in spam).</Check>
-        <Check>Guest lists are filled: titles, genders, ID types, VIP levels.</Check>
+        <Check>Guest lists are filled: classifications and VIP levels.</Check>
       </ul>
 
       <H2>Each property</H2>

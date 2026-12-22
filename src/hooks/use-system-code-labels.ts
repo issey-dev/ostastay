@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react"
 import { buildNationalities, countryLabel, nationalityLabel } from "@/lib/nationalities"
+import { genderLabel, idTypeLabel, titleLabel } from "@/lib/guest-lists"
 
 // Read-only display helper for pages that show a SystemCode-backed field (Title,
 // Gender, Nationality, Classification, VIP Level, ID/Document Type, ...) as plain
@@ -41,6 +42,10 @@ export function useSystemCodeLabels() {
   function label(category: string, code: string | null | undefined): string | undefined {
     if (!code) return undefined
     if (category === "NATIONALITY") return nationalityLabel(code, nationalities) ?? code
+    // Fixed lists (src/lib/guest-lists.ts), not SystemCodes.
+    if (category === "TITLE") return titleLabel(code) ?? code
+    if (category === "GENDER") return genderLabel(code) ?? code
+    if (category === "ID_TYPE") return idTypeLabel(code) ?? code
     return codes.find((c) => c.category === category && c.code === code)?.value ?? code
   }
 

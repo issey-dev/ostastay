@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import { queueMiraCancellation } from "@/lib/mira/sync";
 import type { Prisma } from "@prisma/client";
 import { isStayBasis, meetsMinStay, sheetGuestName, type PropertyTimes, type StayBasis } from "@/lib/green-tax-sheet";
 
@@ -196,6 +197,8 @@ export async function removeRegistration(input: { propertyId: string; registrati
 
     const issues = issuesFor(reg, rules);
     const lastNo = regs[regs.length - 1].registrationNo;
+    // Already with MIRA: cancel it there too (sent by the next MIRA sync).
+    await queueMiraCancellation(tx, reg);
     await tx.guestRegistration.delete({ where: { id: reg.id } });
     await shiftDown(tx, input.propertyId, reg.year, reg.registrationNo);
 

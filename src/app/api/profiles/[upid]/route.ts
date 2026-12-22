@@ -5,6 +5,8 @@ import { prisma } from "@/lib/db";
 import { ProfileType, ProfileClassification } from "@/lib/enums";
 import { requireSession, requirePermission, toErrorResponse } from "@/lib/scope";
 import { isBookingMethod } from "@/lib/green-tax-sheet";
+import { storedGreenTaxCategory } from "@/lib/green-tax-exemption";
+import { genderForTitle, normalizeGender, normalizeTitle } from "@/lib/guest-lists";
 import { logActivity } from "@/lib/activity-log";
 
 const PROFILE_CHILD_INCLUDE = {
@@ -84,7 +86,7 @@ export async function PUT(
       data: {
         ...sourceFields,
         profileType: body.profileType as ProfileType,
-        title: body.title,
+        title: body.title === undefined ? undefined : normalizeTitle(body.title),
         firstName: body.firstName || "",
         middleName: body.middleName || null,
         lastName: body.lastName,
@@ -102,8 +104,10 @@ export async function PUT(
         // MIRA Booking Method — only the fixed list is accepted; anything else clears it,
         // and an update that doesn't send it leaves it unchanged.
         bookingMethod: body.bookingMethod === undefined ? undefined : isBookingMethod(body.bookingMethod) ? body.bookingMethod : null,
-        greenTaxExempt: body.greenTaxExempt !== undefined ? body.greenTaxExempt : false,
-        gender: body.gender,
+        // Category 2 follows a Maldivian nationality; 4 is never stored (green-tax-exemption.ts).
+        greenTaxCategory: storedGreenTaxCategory(body.greenTaxCategory ?? existing.greenTaxCategory, body.nationality || null),
+        // Fixed lists; a gender left empty follows the title (Mr → Male, Mrs/Ms → Female).
+        gender: body.gender === undefined ? undefined : normalizeGender(body.gender) ?? genderForTitle(body.title ?? existing.title),
         membershipNumber: body.membershipNumber,
         marketingOptIn: body.marketingOptIn !== undefined ? body.marketingOptIn : false,
         isIncognito: body.isIncognito !== undefined ? body.isIncognito : false,

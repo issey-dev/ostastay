@@ -8,10 +8,10 @@ import { NationalitySelect } from "@/components/ui/nationality-select"
 import { Plus, Trash2 } from "@/components/icons"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
-import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
-import { SystemCodeSelect } from "@/components/ui/system-code-select"
+import { FixedListSelect } from "@/components/ui/fixed-list-select"
+import { ID_TYPES, idTypeLabel } from "@/lib/guest-lists"
 import { DatePicker } from "@/components/ui/date-picker"
 import { ErrorState } from "@/components/ui/error-state"
 import { CountryFlag } from "@/components/ui/country-flag"
@@ -25,10 +25,9 @@ type ProfileDocument = {
   issuingCountry: string | null
   expiryDate: string | null
   isPrimary: boolean
-  isWorkPermit: boolean
 }
 
-const emptyForm = { documentType: "", documentNumber: "", issuingCountry: "", expiryDate: "", isWorkPermit: false }
+const emptyForm = { documentType: "", documentNumber: "", issuingCountry: "", expiryDate: "" }
 
 // Multiple per profile, one may be marked primary — see
 // .agents/docs/PROFILES_REDESIGN_PLAN.md "Identification". Upgraded off the old
@@ -36,13 +35,9 @@ const emptyForm = { documentType: "", documentNumber: "", issuingCountry: "", ex
 export function IdentificationManager({
   upid,
   onChange,
-  onDocuments,
 }: {
   upid: string
   onChange?: () => void
-  /** The documents as loaded — e.g. so the profile form can tell a work-permit holder
-   *  (Green Tax exempt) without fetching them again. */
-  onDocuments?: (rows: ProfileDocument[]) => void
 }) {
   const confirm = useConfirm()
   const [rows, setRows] = useState<ProfileDocument[]>([])
@@ -52,7 +47,7 @@ export function IdentificationManager({
   const [adding, setAdding] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  const { label, country } = useSystemCodeLabels()
+  const { country } = useSystemCodeLabels()
 
   const fetchRows = () => {
     setLoading(true)
@@ -65,7 +60,6 @@ export function IdentificationManager({
       .then((data) => {
         if (!Array.isArray(data)) return
         setRows(data)
-        onDocuments?.(data)
       })
       .catch(() => setLoadError(true))
       .finally(() => setLoading(false))
@@ -109,17 +103,6 @@ export function IdentificationManager({
     fetchRows()
   }
 
-  // Work-permit holders are Green Tax sheet category 3 — toggled per document.
-  const handleToggleWorkPermit = async (r: ProfileDocument) => {
-    await fetch(`/api/profiles/${upid}/documents/${r.id}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ isWorkPermit: !r.isWorkPermit }),
-    })
-    fetchRows()
-    onChange?.()
-  }
-
   const handleDelete = async (id: string) => {
     if (!(await confirm({ title: "Delete this ID document?", description: "This cannot be undone.", confirmLabel: "Delete", destructive: true }))) return
     const res = await fetch(`/api/profiles/${upid}/documents/${id}`, { method: "DELETE" }).catch(() => null)
@@ -140,7 +123,7 @@ export function IdentificationManager({
         <div className="flex flex-col gap-2">
           {rows.map((r) => (
             <div key={r.id} className="flex items-center gap-2 rounded-md border px-3 py-2">
-              <Badge variant="outline" className="shrink-0">{r.documentType}</Badge>
+              <Badge variant="outline" className="shrink-0">{idTypeLabel(r.documentType) ?? r.documentType}</Badge>
               <span className="flex-1 text-sm truncate">
                 {r.documentNumber}
                 {r.issuingCountry && (
@@ -150,10 +133,6 @@ export function IdentificationManager({
                 )}
                 {r.expiryDate && <span className="text-muted-foreground"> · exp. {new Date(r.expiryDate).toLocaleDateString()}</span>}
               </span>
-              <label className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground cursor-pointer" title="Maldives work permit holder (Green Tax category 3)">
-                <Checkbox checked={r.isWorkPermit} onCheckedChange={() => handleToggleWorkPermit(r)} aria-label="Work permit holder" />
-                Work permit
-              </label>
               <button
                 type="button"
                 title={r.isPrimary ? "Primary" : "Set as primary"}
@@ -175,7 +154,7 @@ export function IdentificationManager({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div className="grid gap-1.5">
               <Label className="text-xs">Document type</Label>
-              <SystemCodeSelect category="ID_TYPE" value={form.documentType} onValueChange={(v) => setForm((p) => ({ ...p, documentType: v }))} placeholder="Select type" />
+              <FixedListSelect options={ID_TYPES} value={form.documentType} onValueChange={(v) => setForm((p) => ({ ...p, documentType: v }))} placeholder="Select type" />
             </div>
             <div className="grid gap-1.5">
               <Label className="text-xs">Document number</Label>
@@ -192,11 +171,6 @@ export function IdentificationManager({
               <DatePicker value={form.expiryDate} onChange={(v) => setForm((p) => ({ ...p, expiryDate: v }))} />
             </div>
           </div>
-          <label className="flex items-center gap-2 text-sm cursor-pointer">
-            <Checkbox checked={form.isWorkPermit} onCheckedChange={(v) => setForm((p) => ({ ...p, isWorkPermit: v === true }))} />
-            Work permit holder
-            <span className="text-xs text-muted-foreground">(Green Tax category 3)</span>
-          </label>
           {error && <p className="text-xs text-destructive">{error}</p>}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" size="sm" onClick={() => { setAdding(false); setForm(emptyForm); setError(null) }}>Cancel</Button>

@@ -5,8 +5,12 @@ import { summarizeShiftPayments, expectedCashForShift } from "@/lib/shift-summar
 import type { ReportDef, ReportResult, ReportGroup } from "@/lib/reports/types";
 import { LINE_BUCKET_INCLUDE, lineReportBucket, reportBucketLabel, isLevyLine } from "@/lib/posting/report-bucket";
 import { countryNameFor } from "@/lib/countries";
-import { bookingMethodFor, greenTaxCategory, isBookingMethod, isStayBasis, localTime, meetsMinStay, sheetGuestName } from "@/lib/green-tax-sheet";
+import { bookingMethodFor, isStayBasis, localTime, meetsMinStay, sheetGuestName } from "@/lib/green-tax-sheet";
+import { greenTaxCategoryOn } from "@/lib/green-tax-exemption";
+import { normalizeGender, normalizeTitle } from "@/lib/guest-lists";
 import { renderGreenTaxXlsx } from "@/lib/reports/render/green-tax-xlsx";
+import { miraGuestRecords, type MiraGuestRecord } from "@/lib/mira/guest-record";
+import { miraCsv } from "@/lib/mira/csv";
 
 const fmtDay = (d: Date) => d.toLocaleDateString("en-GB", { weekday: "short", day: "2-digit", month: "short", timeZone: "UTC" });
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -310,14 +314,15 @@ const greenTax: ReportDef = {
       include: {
         profile: {
           select: {
-            firstName: true, middleName: true, lastName: true, dateOfBirth: true, nationality: true,
-            documents: { select: { documentNumber: true, isWorkPermit: true }, orderBy: [{ isPrimary: "desc" }, { createdAt: "asc" }] },
+            firstName: true, middleName: true, lastName: true, dateOfBirth: true, nationality: true, greenTaxCategory: true,
+            documents: { select: { documentNumber: true }, orderBy: [{ isPrimary: "desc" }, { createdAt: "asc" }] },
           },
         },
         reservation: {
           select: {
             status: true, checkInDate: true, checkOutDate: true, checkedInAt: true, checkedOutAt: true,
             travelAgent: { select: { bookingMethod: true } },
+            sourceProfile: { select: { bookingMethod: true } },
           },
         },
       },
@@ -328,7 +333,7 @@ const greenTax: ReportDef = {
     const rows = regs.map((r) => {
       const { profile: p, reservation: res } = r;
       const idNo = p.documents[0]?.documentNumber ?? "";
-      const bookingMethod = bookingMethodFor(res.travelAgent);
+      const bookingMethod = bookingMethodFor(res.travelAgent, res.sourceProfile);
       if (!idNo) missing.id++;
       if (!p.dateOfBirth) missing.dob++;
       if (!p.nationality) missing.nationality++;
@@ -339,13 +344,7 @@ const greenTax: ReportDef = {
       return {
         regNo: r.registrationNo,
         guest: sheetGuestName(p),
-        category: greenTaxCategory({
-          dateOfBirth: p.dateOfBirth,
-          nationality: p.nationality,
-          isWorkPermitHolder: p.documents.some((d) => d.isWorkPermit),
-          checkInDate: res.checkInDate,
-          infantAge,
-        }),
+        category: greenTaxCategoryOn(p, res.checkInDate, infantAge),
         dob: p.dateOfBirth,
         idNo,
         nationality: (countryNameFor(p.nationality) ?? "").toUpperCase(),
@@ -359,7 +358,7 @@ const greenTax: ReportDef = {
     });
 
     const gaps = [
-      missing.bookingMethod && `${missing.bookingMethod} without a booking method (set it on the agent profile)`,
+      missing.bookingMethod && `${missing.bookingMethod} without a booking method (set it on the agent or source profile)`,
       missing.id && `${missing.id} without an identification no.`,
       missing.dob && `${missing.dob} without a date of birth`,
       missing.nationality && `${missing.nationality} without a nationality`,
@@ -368,7 +367,7 @@ const greenTax: ReportDef = {
       title: "Green Tax Report",
       subtitle: `Stayed ${fmtDay(gte)} – ${fmtDay(new Date(lt.getTime() - 86_400_000))} — ${rows.length} guest(s)`,
       note:
-        "Category: 1 Normal · 2 Maldivian · 3 Work permit holder · 4 Infant (under " + infantAge + ")." +
+        "Category: 1 Subject to Green Tax · 2 Maldivian · 3 Not subject (other than Maldivians) · 4 Infant (under " + infantAge + ")." +
         (gaps.length ? ` Incomplete for MIRA: ${gaps.join("; ")}.` : ""),
       columns: [
         { key: "regNo", label: "Guest Registration No.", width: 0.8, format: "number" },
@@ -392,7 +391,7 @@ const greenTax: ReportDef = {
 // ─── Missing Profile Information (Green Tax sheet readiness) ─────────────────
 // Everything that would make the MIRA Green Tax sheet for the period incomplete, by
 // severity: HIGH — a guest who should carry a Reg No has none, or a number of the year is
-// skipped; MEDIUM — no identification no., date of birth or nationality; LOW — the booking
+// skipped; MEDIUM — no identification no., date of birth, nationality, title or gender; LOW — the booking
 // has a Travel Agent/Company account whose Booking Method isn't set. Same "stayed between"
 // selection as the Green Tax Report. Guests the sheet leaves out by rule (PM room, stay
 // under 12 hours) are not checked. Identification is the primary document, else the
@@ -401,7 +400,7 @@ const greenTaxMissing: ReportDef = {
   key: "fin-green-tax-missing",
   module: "FINANCIAL",
   name: "Missing Profile Information",
-  description: "Guests whose Green Tax sheet data is incomplete — missing or skipped Reg No, ID, date of birth, nationality, booking method.",
+  description: "Guests whose Green Tax sheet data is incomplete — missing or skipped Reg No, ID, date of birth, nationality, title, gender, booking method.",
   insights: {
     kpis: [
       { label: "Issues to fix", agg: "count", tone: "danger" },
@@ -426,6 +425,7 @@ const greenTaxMissing: ReportDef = {
         id: true, confirmationNo: true, status: true, checkInDate: true, checkOutDate: true, checkedInAt: true, checkedOutAt: true,
         primaryGuestId: true,
         travelAgent: { select: { firstName: true, lastName: true, companyName: true, profileType: true, bookingMethod: true } },
+        sourceProfile: { select: { firstName: true, lastName: true, companyName: true, profileType: true, bookingMethod: true } },
         assignments: { select: { roomType: { select: { name: true, isPseudo: true } } } },
         accompanyingGuests: { select: { profileId: true }, orderBy: { createdAt: "asc" } },
         guestRegistrations: { select: { profileId: true, registrationNo: true, year: true } },
@@ -437,7 +437,7 @@ const greenTaxMissing: ReportDef = {
       (await prisma.profile.findMany({
         where: { upid: { in: profileIds } },
         select: {
-          upid: true, firstName: true, middleName: true, lastName: true, dateOfBirth: true, nationality: true,
+          upid: true, firstName: true, middleName: true, lastName: true, dateOfBirth: true, nationality: true, title: true, gender: true,
           documents: { select: { documentNumber: true }, orderBy: [{ isPrimary: "desc" }, { createdAt: "asc" }], take: 1 },
         },
       })).map((p) => [p.upid, p])
@@ -451,6 +451,8 @@ const greenTaxMissing: ReportDef = {
       // Left off the sheet by rule — nothing to complete.
       if (!roomTypes.length || !meetsMinStay(res, property, basis)) continue;
       const ta = res.travelAgent;
+      const src = res.sourceProfile;
+      const method = bookingMethodFor(ta, src);
       const guestIds = [...new Set([res.primaryGuestId, ...res.accompanyingGuests.map((a) => a.profileId)])];
       for (const upid of guestIds) {
         const p = profiles.get(upid);
@@ -466,14 +468,20 @@ const greenTaxMissing: ReportDef = {
           idNo: p.documents[0]?.documentNumber ?? "",
           dob: p.dateOfBirth,
           nationality: (countryNameFor(p.nationality) ?? "").toUpperCase(),
-          bookingMethod: bookingMethodFor(ta) ?? "",
+          bookingMethod: method ?? "",
           checkInDate: res.checkInDate,
           checkOutDate: res.checkOutDate,
         };
         if (!reg) high.push({ ...base, issue: "No Reg No assigned" });
-        const gaps = [!base.idNo && "Identification No.", !p.dateOfBirth && "Date of birth", !p.nationality && "Nationality"].filter(Boolean);
+        const gaps = [
+          !base.idNo && "Identification No.",
+          !p.dateOfBirth && "Date of birth",
+          !p.nationality && "Nationality",
+          !normalizeTitle(p.title) && "Title",
+          !normalizeGender(p.gender) && "Gender",
+        ].filter(Boolean);
         if (gaps.length) medium.push({ ...base, issue: `Missing ${gaps.join(", ")}` });
-        if (ta && !isBookingMethod(ta.bookingMethod)) low.push({ ...base, issue: `Booking Method not set on ${base.travelAgent}` });
+        if (!method) low.push({ ...base, issue: `Booking Method not set on ${guestName((ta ?? src)!)}` });
       }
     }
 
@@ -498,7 +506,7 @@ const greenTaxMissing: ReportDef = {
     const byRegNo = (a: Row, b: Row) => (a.regNo ?? Infinity) - (b.regNo ?? Infinity);
     const groups = [
       { label: `High — Reg No missing or skipped (${high.length})`, rows: high.sort(byRegNo) },
-      { label: `Medium — ID, date of birth or nationality missing (${medium.length})`, rows: medium.sort(byRegNo) },
+      { label: `Medium — ID, date of birth, nationality, title or gender missing (${medium.length})`, rows: medium.sort(byRegNo) },
       { label: `Low — Booking Method not set on the account (${low.length})`, rows: low.sort(byRegNo) },
     ].filter((g) => g.rows.length);
     const total = high.length + medium.length + low.length;
@@ -784,4 +792,64 @@ const sourceProduction: ReportDef = {
   },
 };
 
-export const FINANCIAL_REPORTS: ReportDef[] = [journal, cashierSummary, outletSales, folioTax, greenTax, greenTaxMissing, gst, commissionPayable, sourceProduction];
+// ─── MIRA guest upload (CSV) ──────────────────────────────────────────────────
+// MIRA takes Green Tax guest registrations as an API call or as an uploaded CSV in its
+// "GuestUploadTemplate" layout (owner, 2026-12-21). This is the CSV: the same guests as the
+// Green Tax Report, built by src/lib/mira/guest-record.ts (shared with the API) and written
+// by src/lib/mira/csv.ts exactly as the template — Download as CSV gives the upload file.
+const miraGuestUpload: ReportDef = {
+  key: "fin-mira-guest-upload",
+  module: "FINANCIAL",
+  name: "MIRA Guest Upload",
+  description: "Green Tax guest registrations in MIRA's upload layout — download as CSV to upload to MIRA.",
+  insights: {
+    kpis: [
+      { label: "Guest records", agg: "count" },
+      { label: "Incomplete", agg: "count", where: { column: "ready", equals: ["No"] }, tone: "danger" },
+    ],
+  },
+  params: [{ key: "range", label: "Stayed between", type: "dateRange", required: true, defaultToday: true }],
+  async run(rc): Promise<ReportResult> {
+    const propertyId = await propertyOrThrow(rc);
+    const range = rc.params.range as { from: Date; to: Date };
+    const { gte, lt } = rangeBounds(range.from, range.to);
+    const records = await miraGuestRecords(propertyId, { gte, lt });
+    const incomplete = records.filter((r) => r.missing.length).length;
+    return {
+      title: "MIRA Guest Upload",
+      subtitle: `Stayed ${fmtDay(gte)} – ${fmtDay(new Date(lt.getTime() - 86_400_000))} — ${records.length} guest(s)`,
+      note:
+        "Download as CSV for the file MIRA accepts." +
+        (incomplete ? ` ${incomplete} guest(s) incomplete for MIRA — see the Issues column or the Missing Profile Information report.` : ""),
+      columns: [
+        { key: "registrationNo", label: "Guest Registration No.", width: 0.8, format: "number" },
+        { key: "title", label: "Title", width: 0.4 },
+        { key: "guestName", label: "Name of Guest", width: 1.8 },
+        { key: "gender", label: "Gender", width: 0.5 },
+        { key: "category", label: "Category", width: 0.5, format: "number", align: "center" },
+        { key: "dateOfBirth", label: "Date of birth", width: 0.8, format: "date" },
+        { key: "identificationNumber", label: "Identification No.", width: 1 },
+        { key: "nationalityName", label: "Nationality", width: 1 },
+        { key: "residenceName", label: "Country of Residence", width: 1 },
+        { key: "bookingMethod", label: "Booking Method", width: 1 },
+        { key: "checkInDate", label: "Check-in Date", width: 0.8, format: "date" },
+        { key: "checkInTime", label: "Check-in Time", width: 0.5 },
+        { key: "checkOutDate", label: "Check-out Date", width: 0.8, format: "date" },
+        { key: "checkOutTime", label: "Check-out Time", width: 0.5 },
+        { key: "roomNo", label: "Room No.", width: 0.5 },
+        { key: "bookingReferenceNo", label: "Booking Reference No.", width: 0.9 },
+        { key: "vip", label: "VIP Guest", width: 0.4 },
+        { key: "issues", label: "Issues", width: 1.4 },
+      ],
+      rows: records.map((r) => ({
+        ...r,
+        vip: r.isVip ? "Yes" : "No",
+        ready: r.missing.length ? "No" : "Yes",
+        issues: r.missing.length ? `Missing ${r.missing.join(", ")}` : "",
+      })),
+    };
+  },
+  renderCsv: (result) => miraCsv(result.rows as unknown as MiraGuestRecord[]),
+};
+
+export const FINANCIAL_REPORTS: ReportDef[] = [journal, cashierSummary, outletSales, folioTax, greenTax, greenTaxMissing, miraGuestUpload, gst, commissionPayable, sourceProduction];
