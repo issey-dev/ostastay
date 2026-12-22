@@ -25,9 +25,11 @@ Plan: [NOTIFICATIONS_PLAN.md](NOTIFICATIONS_PLAN.md).
 
 Dev log: "MIRA guest registration".
 
-- [ ] Test M5 against MGIS UAT with a real key: confirm the visa category ids are the Green Tax
-  categories ("Test connection" shows MIRA's list), that bulk results carry `externalId`, and
-  how a cancellation answers. Then the live address from MIRA.
+- [ ] The live MGIS address from MIRA (tested on UAT with a real key, 2026-12-22).
+- [ ] Six test guests (name SHAREEF EHAAB, Reg No 9001, 9002, 9010–9012) are still active on
+  MGIS UAT. Cancel them in MGIS once UAT is no longer needed (added 2026-12-22).
+- [ ] MIRA's API country list also has SCG (Serbia and Montenegro), which its nationality file
+  lacks; add it if a guest ever needs it (added 2026-12-22).
 - [ ] Cron must call `/api/jobs/run` often enough for MGIS's 24-hour rule (job `mira-guest-sync`).
 
 ### Marketing site migration — not started

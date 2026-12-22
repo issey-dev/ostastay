@@ -83,20 +83,24 @@ describe("MIRA sync", () => {
   let refuse: ((g: MgisGuestRequest) => string | null) = () => null;
   let down = false;
 
-  // A fake MGIS: records each bulk request and answers per guest.
+  // A fake MGIS, answering as UAT did (2026-12-22): POST /register one guest (201 with the
+  // stored guest, or 400 with errorMessage[]), PUT /update with cancelRegistration to cancel.
   const fakeFetch = (async (url: string, init: RequestInit) => {
     expect(new Headers(init.headers).get("Authorization")).toBe("ApiKey test-key-1234");
     if (down) return new Response("Service unavailable", { status: 503 });
-    expect(url).toBe(`${MGIS_UAT_URL}/api/v1/integration/register/bulk`);
-    const body = JSON.parse(String(init.body)) as { requestId: string; guests: MgisGuestRequest[] };
-    sent.push({ guests: body.guests });
-    const results = body.guests.map((g, i) => {
-      const why = refuse(g);
-      return why
-        ? { sequenceNumber: i + 1, externalId: g.externalId, isSuccess: false, errors: [{ fieldName: "guestName", errorMessage: why }] }
-        : { sequenceNumber: i + 1, externalId: g.externalId, miraId: g.miraId ?? `MIRA-${g.externalId}`, isSuccess: true, status: "Created" };
-    });
-    return Response.json({ status: "Completed", submittedCount: results.length, results });
+    const g = JSON.parse(String(init.body)) as MgisGuestRequest;
+    if (url === `${MGIS_UAT_URL}/api/v1/integration/update`) {
+      expect(init.method).toBe("PUT");
+      expect(g.cancelRegistration).toBe(true);
+      sent.push({ guests: [g] });
+      return Response.json({ ...g, cancelled: true });
+    }
+    expect(url).toBe(`${MGIS_UAT_URL}/api/v1/integration/register`);
+    expect(init.method).toBe("POST");
+    sent.push({ guests: [g] });
+    const why = refuse(g);
+    if (why) return Response.json({ isValid: false, errorMessage: [{ fieldName: "guestName", errorMessage: why }] }, { status: 400 });
+    return Response.json({ ...g, miraId: g.miraId ?? `MIRA-${g.externalId}`, cancelled: false }, { status: g.miraId ? 200 : 201 });
   }) as unknown as typeof fetch;
 
   const mkGuestStay = async (opts: { complete?: boolean; arrive?: Date } = {}) => {
@@ -183,7 +187,7 @@ describe("MIRA sync", () => {
     expect((await prisma.guestRegistration.findUniqueOrThrow({ where: { id: reg.id } })).miraStatus).toBe("SENT");
   });
 
-  it("marks the batch failed when MIRA is down, without losing MIRA's id", async () => {
+  it("marks the guest failed when MIRA is down, without losing MIRA's id", async () => {
     const { reg, res } = await mkGuestStay();
     await sync();
     await prisma.reservation.update({ where: { id: res.id }, data: { status: "CHECKED_OUT", checkedOutAt: D(2026, 11, 23, 8) } });
@@ -199,11 +203,12 @@ describe("MIRA sync", () => {
     const { reg, guest } = await mkGuestStay();
     await sync();
     await prisma.profile.update({ where: { upid: guest.upid }, data: { firstName: "Jonathan" } });
-    await sync(); // queues the cancellation and registers id~2
-    expect(sent.at(-1)!.guests.find((g) => g.externalId === `${reg.id}~2`)).toMatchObject({ miraId: null, cancelRegistration: false });
-    await sync(); // sends the queued cancellation
-    const cancel = sent.flatMap((s) => s.guests).find((g) => g.externalId === reg.id && g.cancelRegistration);
-    expect(cancel).toMatchObject({ miraId: `MIRA-${reg.id}` });
+    const before = sent.length;
+    await sync(); // cancels the old record first (freeing its Reg No), then registers id~2
+    const run = sent.slice(before).flatMap((s) => s.guests);
+    expect(run.map((g) => [g.externalId, g.cancelRegistration])).toEqual([[reg.id, true], [`${reg.id}~2`, false]]);
+    expect(run[0]).toMatchObject({ miraId: `MIRA-${reg.id}` });
+    expect(run[1]).toMatchObject({ miraId: null });
     expect(await prisma.miraCancellation.count({ where: { propertyId, externalId: reg.id, doneAt: null } })).toBe(0);
     expect(await prisma.guestRegistration.findUniqueOrThrow({ where: { id: reg.id } })).toMatchObject({ miraExternalId: `${reg.id}~2`, miraId: `MIRA-${reg.id}~2` });
   });
@@ -216,6 +221,14 @@ describe("MIRA sync", () => {
     await sync();
     expect(sent.flatMap((s) => s.guests).find((g) => g.externalId === reg.id && g.cancelRegistration)).toMatchObject({ miraId: `MIRA-${reg.id}` });
     expect(await prisma.miraCancellation.count({ where: { propertyId, externalId: reg.id, doneAt: null } })).toBe(0);
+  });
+
+  it("waits for a check-in still ahead (MIRA refuses one in the future)", async () => {
+    const { reg } = await mkGuestStay({ arrive: D(2026, 11, 23) });
+    const r = await sync();
+    expect(sent.flatMap((s) => s.guests).some((g) => g.externalId === reg.id)).toBe(false);
+    expect(r.summary).toMatch(/not checked in yet/);
+    expect((await prisma.guestRegistration.findUniqueOrThrow({ where: { id: reg.id } })).miraStatus).toBeNull();
   });
 
   it("does not send stays that ended before the send-from date", async () => {

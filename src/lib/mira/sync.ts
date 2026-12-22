@@ -1,13 +1,14 @@
-import { randomUUID } from "crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { decryptSecret } from "@/lib/secret-crypto";
 import { miraGuestRecords } from "@/lib/mira/guest-record";
+import { zonedInstant } from "@/lib/green-tax-sheet";
 import {
   MGIS_BATCH_SIZE,
   MgisError,
-  registerBulk,
-  resultError,
+  cancelGuest,
+  isGuestRefusal,
+  registerGuest,
   toGuestRequest,
   type MgisConnection,
   type MgisGuestRequest,
@@ -25,6 +26,11 @@ import {
 //   record is cancelled and the guest is registered again under a new External Id (id~2…).
 // - A cancellation (that, or a registration removed in the Hub) is queued in
 //   MiraCancellation and retried until MIRA takes it.
+// - MIRA keeps each Reg No for one active guest, and refuses a check-in in the future (tested on
+//   UAT, 2026-12-22). So cancellations go first (freeing numbers), guests go in Reg No order
+//   (a renumbering moves numbers down), and a check-in still ahead waits for a later run.
+// - One guest per call: on UAT the bulk endpoint dropped the date of birth and ignored
+//   cancelRegistration (src/lib/mira/api.ts).
 
 export const MIRA_STATUS = { SENT: "SENT", FAILED: "FAILED", INCOMPLETE: "INCOMPLETE" } as const;
 
@@ -80,45 +86,37 @@ export async function queueMiraCancellation(
   });
 }
 
-async function sendCancellations(propertyId: string, conn: MgisConnection, fetchImpl?: typeof fetch): Promise<{ done: number; failed: number }> {
+/** The error text to keep: MIRA's reason alone for a refused guest, the whole message otherwise. */
+const refusalText = (e: unknown) =>
+  (e instanceof MgisError ? (isGuestRefusal(e) ? e.message.replace(/^MIRA answered \d+: /, "") : e.message) : "Sending to MIRA failed.").slice(0, 500);
+
+/** Send queued cancellations, oldest first. Stops (and returns unreachable) if MIRA can't be reached. */
+async function sendCancellations(propertyId: string, conn: MgisConnection, fetchImpl?: typeof fetch) {
   const queue = await prisma.miraCancellation.findMany({
     where: { propertyId, doneAt: null, attempts: { lt: MAX_CANCEL_ATTEMPTS } },
     orderBy: { createdAt: "asc" },
     take: MGIS_BATCH_SIZE,
   });
-  if (queue.length === 0) return { done: 0, failed: 0 };
-  const guests = queue.map((q) => ({
-    ...(q.payload as unknown as MgisGuestRequest),
-    miraId: q.miraId,
-    externalId: q.externalId,
-    cancelRegistration: true,
-  }));
   let done = 0;
-  try {
-    const res = await registerBulk(conn, guests, randomUUID(), fetchImpl);
-    const byExt = new Map((res.results ?? []).map((r) => [r.externalId ?? "", r]));
-    for (const q of queue) {
-      const r = byExt.get(q.externalId);
-      if (r?.isSuccess) {
-        done++;
-        await prisma.miraCancellation.update({ where: { id: q.id }, data: { doneAt: new Date(), attempts: { increment: 1 }, lastError: null } });
-      } else {
-        await prisma.miraCancellation.update({
-          where: { id: q.id },
-          data: { attempts: { increment: 1 }, lastError: r ? resultError(r) : "MIRA returned no result for this record." },
-        });
-      }
+  let failed = 0;
+  for (const q of queue) {
+    const guest = { ...(q.payload as unknown as MgisGuestRequest), miraId: q.miraId, externalId: q.externalId };
+    try {
+      await cancelGuest(conn, guest, fetchImpl);
+      done++;
+      await prisma.miraCancellation.update({ where: { id: q.id }, data: { doneAt: new Date(), attempts: { increment: 1 }, lastError: null } });
+    } catch (e) {
+      failed++;
+      await prisma.miraCancellation.update({ where: { id: q.id }, data: { attempts: { increment: 1 }, lastError: refusalText(e) } });
+      if (!isGuestRefusal(e)) return { done, failed, unreachable: e };
     }
-  } catch (e) {
-    const msg = e instanceof MgisError ? e.message : "Sending to MIRA failed.";
-    await prisma.miraCancellation.updateMany({ where: { id: { in: queue.map((q) => q.id) } }, data: { attempts: { increment: 1 }, lastError: msg } });
   }
-  return { done, failed: queue.length - done };
+  return { done, failed, unreachable: null as unknown };
 }
 
 /**
  * Send this property's new and changed registrations to MIRA, and its queued cancellations.
- * Throws only when the property has no connection; MIRA's own failures are recorded per
+ * Throws only when the property has no connection; MIRA's own answers are recorded per
  * registration and in the summary.
  */
 export async function syncMiraProperty(propertyId: string, opts: { now?: Date; fetchImpl?: typeof fetch } = {}): Promise<MiraSyncResult> {
@@ -126,8 +124,7 @@ export async function syncMiraProperty(propertyId: string, opts: { now?: Date; f
   const found = await miraConnectionFor(propertyId);
   if (!found) throw new MgisError("Save the MIRA API key first.", null);
   const { row, conn } = found;
-
-  const cancels = await sendCancellations(propertyId, conn, opts.fetchImpl);
+  const { timeZone } = await prisma.property.findUniqueOrThrow({ where: { id: propertyId }, select: { timeZone: true } });
 
   const sendFrom = row.sendFrom ?? new Date(Date.UTC(row.createdAt.getUTCFullYear(), row.createdAt.getUTCMonth(), row.createdAt.getUTCDate()));
   const recheckFrom = new Date(Math.max(sendFrom.getTime(), now.getTime() - RECHECK_DAYS * 86_400_000));
@@ -140,7 +137,7 @@ export async function syncMiraProperty(propertyId: string, opts: { now?: Date; f
         { miraStatus: MIRA_STATUS.SENT, reservation: { checkOutDate: { gte: recheckFrom } } },
       ],
     },
-    select: { id: true, miraId: true, miraExternalId: true, miraStatus: true, miraPayload: true, miraError: true },
+    select: { id: true, year: true, miraId: true, miraExternalId: true, miraStatus: true, miraPayload: true, miraError: true },
     orderBy: { businessDate: "asc" },
     take: MAX_PER_RUN,
   });
@@ -149,7 +146,8 @@ export async function syncMiraProperty(propertyId: string, opts: { now?: Date; f
 
   let incomplete = 0;
   let unchanged = 0;
-  const toSend: { regId: string; payload: MgisGuestRequest }[] = [];
+  let waiting = 0;
+  const toSend: { regId: string; year: number; payload: MgisGuestRequest }[] = [];
 
   for (const rec of records) {
     const reg = regById.get(rec.externalId)!;
@@ -159,6 +157,11 @@ export async function syncMiraProperty(propertyId: string, opts: { now?: Date; f
       if (reg.miraStatus !== MIRA_STATUS.INCOMPLETE || reg.miraError !== error) {
         await prisma.guestRegistration.update({ where: { id: reg.id }, data: { miraStatus: MIRA_STATUS.INCOMPLETE, miraError: error } });
       }
+      continue;
+    }
+    // MIRA refuses a check-in that hasn't happened yet; a later run sends it.
+    if (zonedInstant(rec.checkInDate, rec.checkInTime, timeZone).getTime() > now.getTime()) {
+      waiting++;
       continue;
     }
     const prev = (reg.miraPayload as unknown as MgisGuestRequest | null) ?? null;
@@ -171,7 +174,8 @@ export async function syncMiraProperty(propertyId: string, opts: { now?: Date; f
       continue;
     }
     if (prev && reg.miraId && needsReentry(prev, payload)) {
-      // MIRA can't edit these: cancel the old record and register the guest afresh.
+      // MIRA can't edit these: cancel the old record (sent below, before any registration, which
+      // frees its Reg No) and register the guest afresh.
       await prisma.$transaction(async (tx) => {
         await queueMiraCancellation(tx, { propertyId, miraId: reg.miraId, miraExternalId: externalId, miraPayload: reg.miraPayload });
         externalId = nextExternalId(reg.id, externalId);
@@ -180,62 +184,58 @@ export async function syncMiraProperty(propertyId: string, opts: { now?: Date; f
       });
       payload = toGuestRequest(rec, { externalId, miraId });
     }
-    toSend.push({ regId: reg.id, payload });
+    toSend.push({ regId: reg.id, year: reg.year, payload });
   }
+
+  const cancels = await sendCancellations(propertyId, conn, opts.fetchImpl);
 
   let sent = 0;
   let failed = 0;
-  for (let i = 0; i < toSend.length; i += MGIS_BATCH_SIZE) {
-    const batch = toSend.slice(i, i + MGIS_BATCH_SIZE);
+  let stopped: string | null = cancels.unreachable ? refusalText(cancels.unreachable) : null;
+  // Reg No order: after a renumbering each guest moves into a number the previous one just left.
+  toSend.sort((a, b) => a.year - b.year || (a.payload.guestRegistrationNo ?? 0) - (b.payload.guestRegistrationNo ?? 0));
+  for (const b of stopped ? [] : toSend.slice(0, MGIS_BATCH_SIZE)) {
     try {
-      const res = await registerBulk(conn, batch.map((b) => b.payload), randomUUID(), opts.fetchImpl);
-      const byExt = new Map((res.results ?? []).map((r) => [r.externalId ?? "", r]));
-      for (const b of batch) {
-        const r = byExt.get(b.payload.externalId);
-        if (r?.isSuccess) {
-          sent++;
-          const miraId = r.miraId || b.payload.miraId;
-          await prisma.guestRegistration.update({
-            where: { id: b.regId },
-            data: {
-              miraStatus: MIRA_STATUS.SENT,
-              miraId,
-              miraExternalId: b.payload.externalId,
-              miraPayload: { ...b.payload, miraId } as unknown as Prisma.InputJsonValue,
-              miraSentAt: new Date(),
-              miraError: null,
-            },
-          });
-        } else {
-          failed++;
-          await prisma.guestRegistration.update({
-            where: { id: b.regId },
-            data: { miraStatus: MIRA_STATUS.FAILED, miraExternalId: b.payload.externalId, miraError: r ? resultError(r) : "MIRA returned no result for this guest." },
-          });
-        }
-      }
-    } catch (e) {
-      // The whole batch failed (MIRA down, key refused): record it and stop — the next run retries.
-      const msg = e instanceof MgisError ? e.message : "Sending to MIRA failed.";
-      const rest = toSend.slice(i);
-      failed += rest.length;
-      await prisma.guestRegistration.updateMany({
-        where: { id: { in: rest.map((b) => b.regId) } },
-        data: { miraStatus: MIRA_STATUS.FAILED, miraError: msg },
+      const res = await registerGuest(conn, b.payload, opts.fetchImpl);
+      sent++;
+      const miraId = res?.miraId || b.payload.miraId;
+      await prisma.guestRegistration.update({
+        where: { id: b.regId },
+        data: {
+          miraStatus: MIRA_STATUS.SENT,
+          miraId,
+          miraExternalId: b.payload.externalId,
+          miraPayload: { ...b.payload, miraId } as unknown as Prisma.InputJsonValue,
+          miraSentAt: new Date(),
+          miraError: null,
+        },
       });
-      break;
+    } catch (e) {
+      failed++;
+      await prisma.guestRegistration.update({
+        where: { id: b.regId },
+        data: { miraStatus: MIRA_STATUS.FAILED, miraExternalId: b.payload.externalId, miraError: refusalText(e) },
+      });
+      // MIRA down or the key refused: stop, the next run retries.
+      if (!isGuestRefusal(e)) {
+        stopped = refusalText(e);
+        break;
+      }
     }
   }
+  const later = Math.max(0, toSend.length - sent - failed);
 
   const parts = [
     `${sent} sent`,
     failed && `${failed} failed`,
     incomplete && `${incomplete} incomplete`,
+    waiting && `${waiting} not checked in yet`,
+    later && `${later} for the next run`,
     cancels.done && `${cancels.done} cancelled`,
     cancels.failed && `${cancels.failed} cancellation${cancels.failed === 1 ? "" : "s"} failed`,
+    stopped && `stopped: ${stopped}`,
   ].filter(Boolean);
   const summary = parts.join(", ");
-  await prisma.miraConnection.update({ where: { propertyId }, data: { lastSyncAt: new Date(), lastSyncSummary: summary } });
+  await prisma.miraConnection.update({ where: { propertyId }, data: { lastSyncAt: new Date(), lastSyncSummary: summary.slice(0, 500) } });
   return { sent, failed, incomplete, cancelled: cancels.done, unchanged, summary };
 }
-

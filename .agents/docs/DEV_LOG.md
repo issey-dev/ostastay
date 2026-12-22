@@ -76,8 +76,15 @@ as MIRA's CSV upload or pushed through its API.
 - MIRA cannot edit a name or ID number: change one after a send and the old record is
   cancelled, the guest re-registered as External Id `<id>~2`. A removal in the Hub queues a
   cancellation (`queueMiraCancellation`, inside the delete's transaction).
-- `visaCategoryId` is the Green Tax category; results are matched on `externalId`. Both are
-  assumptions until tested on UAT with a real key (TODO.md).
+- Tested on UAT with a real key (2026-12-22). `visaCategoryId` is the Green Tax category
+  (MIRA's list is 1 to 4 in the same order), `bookingMethodsId` matches our ids 1 to 5, and
+  country codes match MIRA's nationality file.
+- One guest per call: `POST /register` to create or update, `PUT /update` with
+  `cancelRegistration` to cancel (a cancelled record then answers 404). The bulk endpoint
+  dropped the date of birth and ignored cancellations, so it is not used.
+- MIRA refuses a check-in in the future, so it waits for a later run. It also refuses a Reg No
+  that another active guest holds in the same year, so cancellations go first and guests go in
+  Reg No order.
 - Stored nationality and country values stay alpha-2; `findCountry` resolves names, MIRA's
   alternative names, alpha-3, MRZ codes and the seven territories MIRA lacks (`REMAPPED`).
   The phone list uses `ISO_COUNTRIES`.

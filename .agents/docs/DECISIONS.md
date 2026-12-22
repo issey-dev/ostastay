@@ -1345,6 +1345,8 @@ owner's rulings:
   MIRA record is cancelled and the guest is registered again under External Id `<id>~2` (then
   `~3`…). A registration removed in the Hub is cancelled at MIRA. Cancellations are retried
   until MIRA takes them (at most 20 tries, then shown as "cancel it in MGIS").
+- **A guest is sent once they have checked in.** MIRA refuses a check-in in the future
+  (UAT, 2026-12-22), so a guest whose check-in time is still ahead waits for a later run.
 - **Country of residence** is the country on the guest's primary address.
 - **Flight numbers:** the transportation booking's flight number first, else the carrier code on
   the reservation's pickup (arrival) or drop-off (departure).

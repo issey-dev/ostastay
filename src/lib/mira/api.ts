@@ -4,13 +4,19 @@ import type { MiraGuestRecord } from "@/lib/mira/guest-record";
 // read 2026-12-22). We push to MIRA with the API key MIRA issues to the establishment
 // (owner, 2026-12-22): every request carries "Authorization: ApiKey <key>".
 //
-// Used here: POST /api/v1/integration/register/bulk (creates or updates, matched on miraId or
-// externalId; per-guest results) and the reference lists, which double as the connection
-// test. A cancellation is the same GuestRequest resent with cancelRegistration: true.
+// Used here, as tested on UAT with a real key (2026-12-22):
+//   - POST /api/v1/integration/register, one guest: creates (201) or updates (200), matched on
+//     miraId or externalId; answers the stored GuestResponse (miraId included). Not the bulk
+//     endpoint: on UAT bulk did not keep the date of birth and ignored cancelRegistration.
+//   - PUT /api/v1/integration/update with cancelRegistration: true cancels; a cancelled record
+//     then answers 404, and its Reg No is free again.
+//   - the reference lists, which double as the connection test.
+// MIRA refuses a check-in in the future, and a Reg No another active guest of the
+// establishment holds (in the same year; numbers restart each year).
 
 export const MGIS_UAT_URL = "https://api-uat.mgis.gov.mv";
 const TIMEOUT_MS = 30_000;
-/** Guests per bulk request: small enough that one bad batch costs little. */
+/** Guests sent in one run; the next run sends the rest. */
 export const MGIS_BATCH_SIZE = 50;
 
 /** MIRA's GuestRequest, field for field. */
@@ -57,6 +63,9 @@ export type MgisBulkResponse = {
   failedCount?: number;
   results?: MgisRegisterResult[] | null;
 };
+
+/** What MIRA stores and answers for a guest (its "GuestResponce"); only what we read. */
+export type MgisGuestResponse = { miraId?: string | null; externalId?: string | null; cancelled?: boolean };
 
 export type MgisReferenceItem = { id: number; code: string | null; name: string | null };
 
@@ -133,13 +142,22 @@ export function normaliseBaseUrl(raw: string): string | null {
 
 /** A short, safe description of a failed response (never echoes the key). */
 function describe(status: number, body: unknown): string {
+  if (status === 401 || status === 403) return `MIRA refused the API key (${status}).`;
   if (typeof body === "string" && body.trim()) return `MIRA answered ${status}: ${body.trim().slice(0, 300)}`;
   if (body && typeof body === "object") {
-    const b = body as { message?: unknown; title?: unknown; errors?: unknown };
-    const msg = typeof b.message === "string" ? b.message : typeof b.title === "string" ? b.title : null;
+    const b = body as { message?: unknown; title?: unknown; errorMessage?: unknown; errors?: unknown };
+    // A refused guest (seen on UAT): errorMessage: [{ fieldName, errorMessage }].
+    const list = Array.isArray(b.errorMessage) ? b.errorMessage : Array.isArray(b.errors) ? b.errors : null;
+    const fields = (list ?? [])
+      .map((e: { fieldName?: unknown; errorMessage?: unknown }) =>
+        typeof e?.errorMessage === "string" ? (typeof e.fieldName === "string" && e.fieldName ? `${e.fieldName}: ${e.errorMessage}` : e.errorMessage) : null,
+      )
+      .filter(Boolean)
+      .join("; ");
+    if (fields) return `MIRA answered ${status}: ${fields.slice(0, 300)}`;
+    const msg = typeof b.message === "string" ? b.message : typeof b.errorMessage === "string" ? b.errorMessage : typeof b.title === "string" ? b.title : null;
     if (msg) return `MIRA answered ${status}: ${msg.slice(0, 300)}`;
   }
-  if (status === 401 || status === 403) return `MIRA refused the API key (${status}).`;
   return `MIRA answered ${status}.`;
 }
 
@@ -179,6 +197,27 @@ export async function mgisFetch<T>(
   return body as T;
 }
 
+/** Create or update one guest. Throws MgisError: 4xx is this guest refused, else MIRA unreachable. */
+export function registerGuest(conn: MgisConnection, guest: MgisGuestRequest, fetchImpl?: typeof fetch) {
+  return mgisFetch<MgisGuestResponse>(conn, "/api/v1/integration/register", { method: "POST", body: { ...guest, cancelRegistration: false } }, fetchImpl);
+}
+
+/** Cancel one guest's record. A record MIRA no longer has (404) counts as cancelled. */
+export async function cancelGuest(conn: MgisConnection, guest: MgisGuestRequest, fetchImpl?: typeof fetch): Promise<void> {
+  try {
+    await mgisFetch<MgisGuestResponse>(conn, "/api/v1/integration/update", { method: "PUT", body: { ...guest, cancelRegistration: true } }, fetchImpl);
+  } catch (e) {
+    if (e instanceof MgisError && e.status === 404) return;
+    throw e;
+  }
+}
+
+/** Whether a failure is about this guest (MIRA refused it) rather than MIRA being unreachable. */
+export function isGuestRefusal(e: unknown): boolean {
+  return e instanceof MgisError && e.status !== null && e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 403 && e.status !== 429;
+}
+
+/** Many guests at once. Not used for sending (see the top of this file); kept for reference. */
 export function registerBulk(conn: MgisConnection, guests: MgisGuestRequest[], requestId: string, fetchImpl?: typeof fetch) {
   return mgisFetch<MgisBulkResponse>(
     conn,
