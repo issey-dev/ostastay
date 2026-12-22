@@ -93,6 +93,9 @@ export async function pushAvailabilityForLink(opts: {
   if (provider.retired) {
     return { ...base, status: "SKIPPED", reason: RETIRED_MESSAGE, roomTypeCount: 0, nightCount: 0 };
   }
+  if (!dryRun && provider.capabilities.syncDirection === "PULL") {
+    return { ...base, status: "SKIPPED", reason: `${provider.displayName} reads availability from here itself`, roomTypeCount: 0, nightCount: 0 };
+  }
   if (!hasCredentials(link.connection)) {
     return { ...base, status: "SKIPPED", reason: "Connection has no credentials", roomTypeCount: 0, nightCount: 0 };
   }

@@ -104,7 +104,7 @@ async function emit(sink: ChannelLogSink | undefined, entry: ChannelCallLog) {
 
 // Beds24 reports failures both as non-2xx AND as 200-with-an-error-body, so both paths are
 // checked. The response body is deliberately NOT echoed into the thrown message — it can
-// carry a token — only a short, operator-readable reason.
+// carry a token — only its short error text, with anything token-like masked.
 //
 // Every outcome, including failures, is emitted to the log sink before throwing: a failed
 // exchange is precisely the one an operator needs to see afterwards.
@@ -192,12 +192,12 @@ async function requestJson(
 
   if (!res.ok) {
     if (res.status === 401 || res.status === 403) {
-      throw new ChannelAuthError(body.error ?? "Beds24 rejected the credentials");
+      throw new ChannelAuthError(redactErrorMessage(body.error ?? "Beds24 rejected the credentials"));
     }
-    throw new ChannelApiError(body.error ?? `Beds24 request failed (HTTP ${res.status})`, res.status);
+    throw new ChannelApiError(redactErrorMessage(body.error ?? `Beds24 request failed (HTTP ${res.status})`), res.status);
   }
   if (body.error) {
-    throw new ChannelAuthError(body.error);
+    throw new ChannelAuthError(redactErrorMessage(body.error));
   }
   return body;
 }

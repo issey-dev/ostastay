@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/db";
 import { hasCredentials, HAS_CREDENTIALS_WHERE } from "@/lib/channels/core/credentials";
 import { getProviderContext, isRateLimitPaused } from "@/lib/channels/connection";
-import { ingestBookings } from "@/lib/channels/inbound/ingest";
+import { receiveBookings } from "@/lib/channels/inbound/receive";
 import { getProvider } from "@/lib/channels/providers/registry";
 import { RETIRED_MESSAGE } from "@/lib/channels/providers/retired";
 
@@ -104,21 +104,14 @@ export async function pollConnection(
   const since = new Date(Date.now() - lookbackHours * 60 * 60 * 1000);
 
   try {
-    const body = await provider.fetchRecentBookings(since, await getProviderContext(connection.id));
-    const bookings = provider.extractBookings(body);
-    const results = await ingestBookings({
-      enterpriseId: connection.enterpriseId,
-      connectionId: connection.id,
-      bookings,
-      source: "POLL",
-      parse: provider.parseBooking,
-      isCancelled: provider.isCancelledStatus,
-    });
+    const context = await getProviderContext(connection.id);
+    const payload = await provider.fetchRecentBookings(since, context);
+    const results = await receiveBookings({ connection, provider, payload, source: "POLL", context });
 
     return {
       ...base,
       status: "POLLED",
-      received: bookings.length,
+      received: results.length,
       created: results.filter((r) => r.status === "CREATED").length,
       updated: results.filter((r) => r.status === "UPDATED").length,
       overbookings: results.filter((r) => r.isOverbooking).length,

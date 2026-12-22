@@ -6,8 +6,8 @@ push only on real changes; card data stripped (`core/card-data.ts`, `cardSupplie
 safe auto-cancel vs flag (`inbound/reconcile.ts`, `pendingAction`), reservation-page
 `ChannelReviewPanel`, edit-form prefill, notifications `CHANNEL_BOOKING_CANCELLED` /
 `CHANNEL_BOOKING_REVIEW`, desk guide section. **Phase 1 merged** 2026-12-22 (PR 109, no version bump). **Phase 2
-built** on `feat/channel-providers-phase-2` (2026-12-22, not yet merged): see "Phase 2 as built".
-Phases 3-6 not started. All owner questions
+merged** 2026-12-22 (PR 110). **Phase 3 built** on `feat/channel-providers` (2026-12-22, not
+yet merged): see "Phase 3 as built". Phases 4-6 not started. All owner questions
 answered 2026-11-23. Written 2026-11-23 against master @ 4200eb68 (v9.10.0).
 
 ## Goal
@@ -99,7 +99,7 @@ src/lib/channels/
     beds24/   index.ts client.ts payload.ts parse.ts       (today's files, moved)
     zimmerstack/ index.ts client.ts payload.ts parse.ts webhook.ts catalog.ts
   ...engine files unchanged in role
-tests/channels/provider-contract.test.ts   ← runs against every registered provider
+tests/channels/provider-contract(.test).ts  ← runs against every registered provider
 ```
 
 ### Interface (sketch)
@@ -237,6 +237,26 @@ Where it differs from the sketch above, this is what the code does.
 - **Left for the phase that uses them:** rate-limit columns on `ChannelProviderAccount` and
   `verifyWebhook` / `webhookPropertyId` / `fetchCatalog` (4), `acknowledgeBooking` and the PULL methods (3).
 
+### Phase 3 as built
+
+- **Contract suite:** `tests/channels/provider-contract.ts` is the rules, `provider-contract.test.ts`
+  the fixtures. It fails if a registered provider has no fixtures.
+- **Fake vendor:** `tests/channels/fake-provider.ts`, in two variants because a vendor either takes
+  pushes or reads from us: `FAKEPUSH` and `FAKEPULL`. `fake-provider-engine.test.ts` runs both through
+  the real engine and routes.
+- **Receiving:** webhook and poll both go through `inbound/receive.ts`, which confirms a booking to a
+  `bookingAck` vendor only after it is stored. `acknowledgeBooking` gets the raw booking, since some
+  vendors confirm a revision id rather than the booking id.
+- **Signed requests (pulled forward from Phase 4):** `/api/channels/webhook/p/[providerId]` and
+  `/api/channels/ari/p/[providerId]`. `inbound/signed-request.ts` picks the connection: the property id
+  only says whose secrets to try, the signature decides. If it fits two connections (same id typed
+  twice on one platform account) the request is refused. Phase 5 should stop that at connect time.
+- **PULL:** same rules as a push (sharing must be on, never an empty answer). `push()` is never called.
+- **PER_OCCUPANCY:** `ChannelNight.occupancyPrices`, by number of adults, as Night Audit charges.
+  Child prices are not sent.
+- **UNIT:** `ChannelRoomTypePlan.units` (`units.ts`), never more open rooms than the room type has
+  left. There is no table yet mapping one room to one listing id: add it with the first UNIT vendor.
+
 ### Engine changes
 
 - **Push:** `push()` returns an outcome. DEFERRED results write a `ChannelPushBatch`; a new
@@ -268,14 +288,16 @@ Where it differs from the sketch above, this is what the code does.
 
 ## Phases
 
-Each phase ships on its own branch, tests green, no behaviour change for Beds24 unless stated.
+Phases 0 to 2 shipped one by one. **From Phase 3 on, every phase is committed to the same branch and
+pull request (`feat/channel-providers`), merged once the whole setup is finished** (owner,
+2026-12-22). Tests green after each phase, no behaviour change for Beds24 unless stated.
 
 | Phase | Work | Done when |
 |---|---|---|
 | **0. Shared safety fixes** | Inbound `RECEIVED` bookings reduce pushed availability (in `sync.ts` only, not the shared `availability.ts` the desk uses); ingest triggers immediate push; safe auto-cancel vs flag, changes flagged with one-click Apply | Tests: a received-but-unconverted booking lowers the pushed count and nothing the desk sees changes; a safe cancellation cancels the reservation; each unsafe condition (checked in, folio posting, staff edit, linked add-on) flags instead; a date change is flagged, never applied |
 | **1. Clean the seam (built)** | Move shared types/errors to `core/`; Beds24 files into `providers/beds24/`; remove direct Beds24 imports from routes and `hub-overview.ts`; `hasCredentials()`; required `parse`; UI strings via `displayName`; drop the `"BEDS24"` schema default and `DEFAULT_PROVIDER_ID`; retired registry entries so `getProvider()` never throws for history | `grep -r "channels/beds24" src` hits only `providers/beds24/`; all existing tests pass unchanged |
 | **2. Widen the interface + schema (built)** | Capabilities, `connect`/`getAuthHeader`, `PushOutcome`, `credentials` blob, `ChannelProviderAccount`, `ChannelPushBatch`, per-room-type rate maps, inbound `kind`/`version`; Beds24 adapted to it | Beds24 sandbox/fixture tests pass; data migration keeps existing connections working |
-| **3. Provider contract test suite + fake vendor + boundary test** | (a) One suite run against every registered provider with fixtures: payload never sends unpriced nights as 0, closed nights close, excluded room types absent, parse round-trips, cancellation words, webhook verify rejects tampered/old bodies, credentials never in logs, card fields never survive `parseBooking` or `rawPayload`. (b) `tests/channels/fake-provider.ts`: the awkward fake (principle 5), registered only in tests, run through push, poll, webhook, ack and PULL paths end to end. (c) Boundary test (principle 4; built in Phase 1, `tests/business-rules/channel-provider-boundary.test.ts`). Engine gains the generic pieces the fake needs: ack after store, PULL ARI endpoint `/api/channels/ari/p/[providerId]`, per-unit and per-occupancy plan shapes | Beds24 and the fake both pass; boundary test green; suite is the gate for ZimmerStack |
+| **3. Provider contract test suite + fake vendor + boundary test (built)** | (a) One suite run against every registered provider with fixtures: payload never sends unpriced nights as 0, closed nights close, excluded room types absent, parse round-trips, cancellation words, webhook verify rejects tampered/old bodies, credentials never in logs, card fields never survive `parseBooking` or `rawPayload`. (b) `tests/channels/fake-provider.ts`: the awkward fake (principle 5), registered only in tests, run through push, poll, webhook, ack and PULL paths end to end. (c) Boundary test (principle 4; built in Phase 1, `tests/business-rules/channel-provider-boundary.test.ts`). Engine gains the generic pieces the fake needs: ack after store, PULL ARI endpoint `/api/channels/ari/p/[providerId]`, per-unit and per-occupancy plan shapes | Beds24 and the fake both pass; boundary test green; suite is the gate for ZimmerStack |
 | **4. ZimmerStack provider (sandbox)** | Client (Bearer key, `X-ZS-Property`, idempotency keys, pacing, `RateLimit` headers), payloads for availability/rates/restrictions with ranges + 1,000-update cap, batch check, catalog, OTA + direct webhooks (Standard Webhooks HMAC, 5-min window, dedupe on id, version order), poll fallback, `toConnectionError` for its error codes (`RATE_OUT_OF_BAND`, `SCOPE_MISSING`, ...) | Contract suite passes; end-to-end in ZimmerStack sandbox incl. simulated outage/throttle and a website booking arriving between two pushes |
 | **5. Setup UI + partner account** | ZimmerStack add-on switch in the Osta console licence screen (next to Spa/Excursions); provider picker in the Osta console Connect (ZimmerStack shown only when the add-on is on); Osta console screen for the ZimmerStack company key and webhook secret; optional "add hotel to ZimmerStack" via `POST /properties`; go-live readiness check shown in Hub | A property can be connected to ZimmerStack from the UI without touching the DB |
 | **6. Pilot** | The current test customer (or a sandbox clone of their setup) runs on ZimmerStack; daily cross-check of OTA extranets for 2 weeks | No missed or double bookings; refused values visible in Logs |
@@ -321,8 +343,8 @@ still be as easy to remove as to add, and Beds24 gets no new investment (owner, 
    difference the list does not cover means widening the interface first, in its own PR,
    proven with the fake vendor.
 1. Create `providers/<vendor>/` implementing `ChannelProvider`; declare honest capabilities.
-2. Add it to `PROVIDERS` in `registry.ts` and its wording to `ACTIVE_PROVIDER_INFO` in `info.ts`.
-3. Add fixtures and run the provider contract suite until it passes.
+2. Write its fixtures in `tests/channels/provider-contract.test.ts` and make the suite pass.
+3. Add it to `PROVIDERS` in `registry.ts` and its wording to `ACTIVE_PROVIDER_INFO` in `info.ts`.
 4. If `partnerAccount`, add its account in the Osta console. If `SIGNATURE`, set the webhook
    secret. Nothing else changes.
 5. Pilot on one property before offering it.

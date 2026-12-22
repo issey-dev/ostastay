@@ -175,6 +175,10 @@ checks and the quote.
 
 ### Channel manager
 
+- [ ] 2026-12-22: derived rate plans can be published at the wrong price. When the parent plan has no
+  price for a night, Night Audit and the booking quote apply the plan's adjustment to the Base
+  plan's price, but `src/lib/channels/rates.ts` publishes the Base price unadjusted. It also reads
+  a derived plan's own calendar rows first, which the PMS ignores.
 - [ ] 2026-12-22: drop `refreshToken`, `accessToken` and `accessTokenExpiresAt` from
   `ChannelConnection` one release after Phase 2 (check first: CHANNEL_PROVIDERS_PLAN.md, "Phase 2
   as built").

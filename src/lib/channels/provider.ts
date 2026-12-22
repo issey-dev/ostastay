@@ -113,6 +113,19 @@ export interface ChannelProvider {
   extractBookings(payload: unknown): unknown[];
   parseBooking(raw: unknown): ParsedBooking;
   isCancelledStatus(status: string | null): boolean;
+  /** Required when capabilities.bookingAck: tell the vendor this raw booking is safely stored. */
+  acknowledgeBooking?(raw: unknown, ctx: ProviderContext): Promise<void>;
+
+  // --- Requests the vendor signs ---
+  /** Required for SIGNATURE webhooks and for PULL. Must also refuse an old request replayed. */
+  verifySignature?(headers: Headers, rawBody: string, secret: string): boolean;
+  /** Required for SIGNATURE webhooks: the external property id a webhook body is about. */
+  webhookPropertyId?(body: unknown): string | null;
+
+  // --- PULL vendors: they read availability and rates from us (push() is never called) ---
+  /** What the vendor asks for: nights from `from` up to, not including, `to` (local midnights). */
+  parseAriRequest?(rawBody: string): { externalPropertyId: string; from: Date; to: Date } | null;
+  renderAriResponse?(plan: ChannelAvailabilityPlan): { contentType: string; body: string };
 }
 
 /** For credentials that die when unused. */

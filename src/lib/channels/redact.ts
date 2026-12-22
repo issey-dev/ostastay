@@ -44,6 +44,10 @@ const SAFE_KEYS = new Set([
   "latencyMs",
 ]);
 
+// Safe to keep, but written by the vendor in its own words: it can quote a rejected credential
+// back at us, so anything token-like inside is masked.
+const VENDOR_TEXT_KEYS = new Set(["error", "message"]);
+
 // Even a "safe" key must not carry an unbounded blob into the log.
 const MAX_STRING = 200;
 const MAX_SUMMARY = 2000;
@@ -59,25 +63,28 @@ function truncate(s: string, max = MAX_STRING): string {
  * Structure is preserved (so the shape of a response is still diagnosable) while the
  * contents are not disclosed.
  */
-function redactValue(value: unknown, depth: number): unknown {
+function redactValue(value: unknown, depth: number, vendorText = false): unknown {
   if (value === null || value === undefined) return value;
   if (depth > MAX_DEPTH) return REDACTED;
 
   if (Array.isArray(value)) {
-    const head = value.slice(0, MAX_ARRAY).map((v) => redactValue(v, depth + 1));
+    const head = value.slice(0, MAX_ARRAY).map((v) => redactValue(v, depth + 1, vendorText));
     return value.length > MAX_ARRAY ? [...head, `…(+${value.length - MAX_ARRAY} more)`] : head;
   }
 
   if (typeof value === "object") {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = SAFE_KEYS.has(k) ? redactValue(v, depth + 1) : REDACTED;
+      out[k] = SAFE_KEYS.has(k) ? redactValue(v, depth + 1, VENDOR_TEXT_KEYS.has(k)) : REDACTED;
     }
     return out;
   }
 
   // Even a whitelisted free-text value (a guest "message") can carry a typed card number.
-  if (typeof value === "string") return truncate(maskCardNumbers(value).text);
+  if (typeof value === "string") {
+    const text = maskCardNumbers(value).text;
+    return vendorText ? redactErrorMessage(text) : truncate(text);
+  }
   // Numbers and booleans cannot meaningfully carry a credential.
   if (typeof value === "number" || typeof value === "boolean") return value;
   return REDACTED;
