@@ -23,6 +23,7 @@ rules that still bind, where the code is.
 
 | Section | Released | Was |
 |---|---|---|
+| [Channel providers: ZimmerStack](#channel-providers-zimmerstack--20261222-1700) | 9.13.0, 10.1.0 | `CHANNEL_PROVIDERS_PLAN.md` |
 | [MIRA guest registration](#mira-guest-registration--20261222-1044) | 9.12.0 | `MIRA_PLAN.md` |
 | [Agent Portal and Agent API](#agent-portal-and-agent-api--20261113-1952) | 9.0.1 to 9.9.0 | `AGENT_PORTAL_PLAN.md` |
 | [Mobile polish](#mobile-polish--20261109-0945) | 8.2.0, phone pass 8.13.x | `MOBILE_PLAN.md` |
@@ -44,6 +45,75 @@ rules that still bind, where the code is.
 | [Profiles redesign](#profiles-redesign--20260720-2339) | 2026-07-20 | `PROFILES_REDESIGN_PLAN.md` |
 | [Allocations](#allocations--20260719-2204) | 2026-07-19 | `ALLOCATIONS_PLAN.md` |
 | [Multi-tenancy and RBAC retrofit](#multi-tenancy-and-rbac-retrofit--20260719-1239) | 2026-07-18 | `MASTER_PLAN.md` |
+
+---
+
+## Channel providers: ZimmerStack — 2026/12/22 17:00
+
+Was: `CHANNEL_PROVIDERS_PLAN.md` (full text: commit `6d0f670` of PR 111,
+`.agents/docs/CHANNEL_PROVIDERS_PLAN.md`).
+Phase 0 in 9.13.0, the rest in 10.1.0. Rules: DECISIONS.md "Channel manager: Uppsolut runs it, on
+ZimmerStack". The pilot is in TODO.md.
+
+**What shipped**
+
+- Phase 0: waiting bookings and changes hold their room in what is pushed; safe cancellations apply
+  themselves, the rest is flagged on the reservation; card data is never stored.
+- Phases 1 to 3: the engine no longer knows which vendor it talks to. One interface
+  (`provider.ts`), one contract test suite, and a deliberately awkward fake vendor.
+- Phase 4: ZimmerStack. Phase 5: Uppsolut's account, the add-on, connecting, mapping, going live.
+- 10.1.0: Beds24 retired, all management moved to `/osta/channel-manager`, hotels see connected or
+  not. Connection health now follows real exchanges (before, a revoked key or an outage never
+  showed as failing).
+
+**Rules that still bind**
+
+- **The engine is vendor-blind.** Only `providers/registry.ts` and `providers/info.ts` import a vendor
+  folder; nothing else names one. `channel-provider-boundary.test.ts` enforces it. Vendors differ by
+  declared `capabilities`, never by `if (provider === ...)`.
+- **`getProvider()` never throws.** An unknown or retired id gives a stand-in that keeps the name for
+  history and refuses every action. No vendor is a default.
+- **Access:** every channel route starts with `requireChannelAdmin` (`osta-access.ts`). The only thing
+  a hotel page may read is `connectedPropertyIds` (`status.ts`).
+- **Health** (`recordExchange`): refused credentials fail at once; anything else only after an hour
+  without a working exchange; the next working exchange clears it. One email to ops per failure.
+- **Credentials** are read and written only in `core/credentials.ts`, and a renewed one is saved only
+  if the stored one has not changed meanwhile.
+- **One push at a time per link**, held in memory: revisit if the app ever runs as several processes.
+- **A push can be accepted and refused later.** `ChannelPushBatch` keeps what is pending or partial;
+  `channel-push-check` asks again for up to 24 hours.
+- **Webhooks:** the hotel id in the body only says whose secret to try; the signature decides
+  (`inbound/signed-request.ts`). Bookings are stored even while the add-on is off.
+
+**ZimmerStack** (docs: https://docs.zimmerstack.com/llms-full.txt)
+
+- Each push is room counts, closings, prices, openings, in that order: a request that only closes is
+  accepted even while the hotel is paused there. One bad value fails a whole request, so a refused
+  one is halved until the bad value stands alone.
+- Nights without a price, or whose price is refused, are closed: left open they sell at the rate
+  plan's standing price or the last one held.
+- Each room of a booking is its own row ("id", "id#2") and its own reservation.
+- A hotel is taken once per account (row lock) and only in the property's currency. Matching a room
+  type to another room forgets its rate matches.
+- Going live cannot be undone there. Prices are sent ahead first; sharing is refused until live.
+- Adding a hotel by API is left out: it starts a monthly charge.
+
+**Adding a vendor**
+
+1. Check it against `ProviderCapabilities` (push or pull, booking ack, per-room or per-occupancy
+   prices, card data, webhook auth) and whether it needs certification. A gap widens the interface
+   first, proven with the fake vendor.
+2. `providers/<vendor>/`, its fixtures in `tests/channels/provider-contract.test.ts`, one line each in
+   `registry.ts` and `info.ts`.
+3. The engine still supports vendors with their own credentials per hotel and a webhook secret in the
+   URL (the tests keep one, `tests/channels/token-vendor`), but the screens to re-authorize and to make
+   such an address went with Beds24. They are in git before 10.1.0.
+
+**Removing a vendor:** move or disconnect its hotels, replace its entry with one in
+`RETIRED_PROVIDERS`, delete its folder, tests and add-on key. If build and tests pass, it is gone.
+
+**Where.** `src/lib/channels/**`, `/api/osta/channels/**`, `/api/channels/**` (vendor-facing),
+`src/components/osta/channels/`, `tests/channels/`. Local demo: `npm run channels:demo`.
 
 ---
 
@@ -224,17 +294,16 @@ restrictions out; bookings in).
   and flagged** as a channel overbook, never refused and never folded in silently. A stop sale
   **closes** the room type at the channel, it is not just availability 0. The brand website and
   every other outside sales path follow the same rule.
-- One connection per **property** (`ChannelConnection.propertyId`, unique). An enterprise can
-  connect, re-authorize and disconnect its own Beds24 account from the property's Channel
-  Manager page; the Osta console path (Uppsolut's own account) stays for properties that use it.
-- Inbound is idempotent on the Beds24 booking id; webhooks plus a polling fallback; every
+- One connection per **property** (`ChannelConnection.propertyId`, unique). Since 10.1.0 only Osta
+  manages it (see "Channel providers: ZimmerStack").
+- Inbound is idempotent on the channel manager's booking id; webhooks plus a polling fallback; every
   attempt writes a `ChannelSyncLog` / `ChannelInboundBooking` row. The webhook token is hashed
   at rest.
 - Outbound pushes are debounced per room type and date range, retried with backoff, and a
   persistent failure shows as a degraded connection in the Hub.
 
-**Where.** `src/lib/channels/**` (adapter, `sync.ts`, `rates.ts`, `inbound/`), Hub pages under
-`/hub/p/{propertyId}/channel-manager`, `/api/hub/connections*`.
+**Where.** `src/lib/channels/**` (`sync.ts`, `rates.ts`, `inbound/`). Beds24 itself was retired in
+10.1.0.
 
 ---
 

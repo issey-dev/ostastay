@@ -250,8 +250,8 @@ describe("email templates", () => {
   it("lists every failing connection in the channel alert", () => {
     const mail = buildChannelAlertEmail({
       connections: [
-        { enterpriseName: "Blue Lagoon", connectionName: "Main", provider: "Beds24", idleDays: 30, error: "Authentication failed" },
-        { enterpriseName: "Coral Bay", connectionName: "Backup", provider: "Beds24", idleDays: 30, error: null },
+        { enterpriseName: "Blue Lagoon", connectionName: "Main", provider: "TokenCM", idleDays: 30, error: "Authentication failed" },
+        { enterpriseName: "Coral Bay", connectionName: "Backup", provider: "TokenCM", idleDays: 30, error: null },
       ],
     });
 
@@ -266,7 +266,7 @@ describe("email templates", () => {
 
   it("uses the singular for one failing connection", () => {
     const mail = buildChannelAlertEmail({
-      connections: [{ enterpriseName: "Solo", connectionName: "Main", provider: "Beds24", idleDays: 30, error: "gone" }],
+      connections: [{ enterpriseName: "Solo", connectionName: "Main", provider: "TokenCM", idleDays: 30, error: "gone" }],
     });
     expect(mail.subject).toContain("1 channel connection failing");
     expect(mail.subject).not.toContain("connections");
@@ -278,7 +278,7 @@ describe("email templates", () => {
         {
           enterpriseName: "E",
           connectionName: "C",
-          provider: "Beds24", idleDays: 30,
+          provider: "TokenCM", idleDays: 30,
           error: `<script>alert("beds24")</script>`,
         },
       ],

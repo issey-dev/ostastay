@@ -1,6 +1,6 @@
 {
   "name": "guest-house-pms",
-  "version": "9.13.0",
+  "version": "10.1.0",
   "private": true,
   "scripts": {
     "dev": "next dev",

@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { requireSession, requirePermission, toErrorResponse, ForbiddenError } from "@/lib/scope";
-import { MANAGED_BY, CONNECTION_STATUS } from "@/lib/channels/connection";
 import { getSlowestQueries, getTenantOpStats } from "@/lib/db-metrics";
 import { p95FromHist } from "@/lib/db-rollups";
 import { agentPortalStats } from "@/lib/agent-api/monitoring";
@@ -50,7 +49,7 @@ export async function GET(request: Request) {
     const keyCol = propertyId ? Prisma.sql`'all'` : enterpriseId ? Prisma.sql`COALESCE("propertyId", ${NONE})` : Prisma.sql`COALESCE("enterpriseId", ${NONE})`;
     const scopeSql = Prisma.sql`${enterpriseId ? Prisma.sql`AND "enterpriseId" = ${enterpriseId}` : Prisma.empty} ${propertyId ? Prisma.sql`AND "propertyId" = ${propertyId}` : Prisma.empty}`;
 
-    const [enterprises, seriesRows, keyHistRows, bucketHistRows, prevRows, channelRows, ownConnections, jobRows, sizeRows] = await Promise.all([
+    const [enterprises, seriesRows, keyHistRows, bucketHistRows, prevRows, channelRows, jobRows, sizeRows] = await Promise.all([
       prisma.enterprise.findMany({
         select: { id: true, name: true, type: true, properties: { select: { id: true, name: true, code: true }, orderBy: { name: "asc" } } },
         orderBy: { name: "asc" },
@@ -78,15 +77,11 @@ export async function GET(request: Request) {
         SELECT floor(extract(epoch from l."createdAt") / ${secs})::bigint * ${secs} AS b,
                ${propertyId || enterpriseId ? Prisma.sql`COALESCE(l."propertyId", ${NONE})` : Prisma.sql`l."enterpriseId"`} AS e,
                count(*)::int AS calls, (count(*) FILTER (WHERE NOT l.ok))::int AS fails
-        FROM "ChannelSyncLog" l JOIN "ChannelConnection" c ON c.id = l."connectionId"
-        WHERE c."managedBy" = ${MANAGED_BY.OSTA} AND l."createdAt" >= ${from}
+        FROM "ChannelSyncLog" l
+        WHERE l."connectionId" IS NOT NULL AND l."createdAt" >= ${from}
           ${enterpriseId ? Prisma.sql`AND l."enterpriseId" = ${enterpriseId}` : Prisma.empty}
           ${propertyId ? Prisma.sql`AND l."propertyId" = ${propertyId}` : Prisma.empty}
         GROUP BY 1, 2`,
-      prisma.channelConnection.findMany({
-        where: { managedBy: MANAGED_BY.ENTERPRISE, ...(enterpriseId ? { enterpriseId } : {}), ...(propertyId ? { propertyId } : {}) },
-        select: { enterpriseId: true, propertyId: true, status: true },
-      }),
       // Jobs run per enterprise (JobRun has no property).
       prisma.jobRun.groupBy({
         by: ["enterpriseId", "status"],
@@ -154,7 +149,7 @@ export async function GET(request: Request) {
       series.push({ key: "__other__", label: `Other ${ranked.length - TOP_SERIES}`, values: rest });
     }
 
-    // ── Channel (Uppsolut-run) and own connections ───────────────────────────
+    // ── Channel manager ───────────────────────────
     const chanByKey = new Map<string, { calls: number; fails: number }>();
     const chanFailSpark = new Array(count).fill(0);
     let channelCalls = 0;
@@ -168,11 +163,6 @@ export async function GET(request: Request) {
       channelFailures += r.fails;
       const i = idx(Number(r.b));
       if (i >= 0 && i < count) chanFailSpark[i] += r.fails;
-    }
-    const ownByKey = new Map<string, boolean>();
-    for (const c of ownConnections) {
-      const k = enterpriseId ? c.propertyId : c.enterpriseId;
-      ownByKey.set(k, (ownByKey.get(k) ?? true) && c.status === CONNECTION_STATUS.CONNECTED);
     }
 
     // ── Jobs ─────────────────────────────────────────────────────────────────
@@ -199,7 +189,6 @@ export async function GET(request: Request) {
           const h = keyHist.get(k);
           const v = byKey.get(k);
           const kOps = v ? v.ops.reduce((a, b) => a + b, 0) : 0;
-          const own = ownByKey.get(k);
           const chan = chanByKey.get(k);
           return {
             key: k,
@@ -209,7 +198,7 @@ export async function GET(request: Request) {
             avgMs: kOps ? Math.round((v!.total / kOps) * 10) / 10 : null,
             p95: h ? p95FromHist(h) : null,
             spark: v ? v.ops : new Array(count).fill(0),
-            channel: chan ? { kind: "osta" as const, calls: chan.calls, failures: chan.fails } : own !== undefined ? { kind: "enterprise" as const, running: own } : null,
+            channel: chan ? { calls: chan.calls, failures: chan.fails } : null,
             jobs: enterpriseId ? null : jobsByEnt.get(k) ?? null,
           };
         }).sort((a, b) => b.ops - a.ops);
@@ -222,8 +211,8 @@ export async function GET(request: Request) {
     for (const r of rows) {
       if (r.ops >= 50 && r.p95 !== null && r.p95 >= 250)
         attention.push({ tone: "warning", tag: "Slow", text: `${r.label}: 95% of operations took up to ${r.p95} ms`, scope: r.scopeable ? (enterpriseId ? { enterprise: enterpriseId, property: r.key } : { enterprise: r.key }) : undefined });
-      if (r.channel?.kind === "osta" && r.channel.failures > 0)
-        attention.push({ tone: "danger", tag: "API", text: `${r.channel.failures} of ${r.channel.calls} channel-manager calls failed for ${r.label} (Uppsolut-run)` });
+      if (r.channel && r.channel.failures > 0)
+        attention.push({ tone: "danger", tag: "API", text: `${r.channel.failures} of ${r.channel.calls} channel-manager calls failed for ${r.label}` });
       if (r.jobs && r.jobs.failures > 0)
         attention.push({ tone: "danger", tag: "Jobs", text: `${r.jobs.failures} background job run${r.jobs.failures === 1 ? "" : "s"} failed for ${r.label}` });
     }

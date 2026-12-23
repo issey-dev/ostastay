@@ -4,7 +4,7 @@ import type { ChannelProvider, ProviderContext, PushCheck, PushOutcome } from "@
 
 process.env.SECRETS_ENCRYPTION_KEY = "test-channel-provider-phase2-key";
 
-// A vendor unlike Beds24: a fixed API key, pushes confirmed later, a rate per room type. It
+// A vendor unlike TokenCM: a fixed API key, pushes confirmed later, a rate per room type. It
 // proves the engine follows declared capabilities (CHANNEL_PROVIDERS_PLAN.md, Phase 2).
 const fake = vi.hoisted(() => ({
   outcome: { state: "CONFIRMED" } as unknown,
@@ -14,7 +14,7 @@ const fake = vi.hoisted(() => ({
 
 vi.mock("@/lib/channels/providers/registry", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/channels/providers/registry")>();
-  const base = actual.getProvider("BEDS24");
+  const { tokenCmProvider: base } = await import("../channels/token-vendor");
   const keyVendor: ChannelProvider = {
     ...base,
     id: "KEYCM",
@@ -43,9 +43,9 @@ vi.mock("@/lib/channels/providers/registry", async (importOriginal) => {
 
 const { prisma } = await import("@/lib/db");
 const { decryptSecret, encryptSecret, isEncryptedSecret } = await import("@/lib/secret-crypto");
-const { encryptCredentials, readCredentials, HAS_CREDENTIALS_WHERE } = await import("@/lib/channels/core/credentials");
+const { credentialColumns, encryptCredentials, readCredentials, HAS_CREDENTIALS_WHERE } = await import("@/lib/channels/core/credentials");
 const { connectProperty, makeChannelProperty, channelTarget } = await import("../helpers/channel");
-const { createConnection, getProviderContext, reauthorizeConnection, testConnection } = await import("@/lib/channels/connection");
+const { createConnection, getProviderContext, testConnection } = await import("@/lib/channels/connection");
 const { pushAvailabilityForLink } = await import("@/lib/channels/push");
 const { checkPendingPushes, prunePushBatches } = await import("@/lib/channels/push-batches");
 const { setRatePlanMapping, listPropertyLinks } = await import("@/lib/channels/sharing");
@@ -75,7 +75,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const beds24Answers = (token: string) => ({ ok: true, status: 200, json: async () => ({ token, expiresIn: 86400 }) }) as unknown as Response;
+const tokenCmAnswers = (token: string) => ({ ok: true, status: 200, json: async () => ({ token, expiresIn: 86400 }) }) as unknown as Response;
 
 /** A connected property with one mapped room type. */
 async function sellable(connection: Record<string, unknown> = {}) {
@@ -102,7 +102,7 @@ describe("credentials", () => {
         accessTokenExpiresAt: new Date(Date.now() + 6 * HOUR),
       },
     });
-    const fetchSpy = vi.fn(async (_url: string, _init: RequestInit) => beds24Answers("renewed"));
+    const fetchSpy = vi.fn(async (_url: string, _init: RequestInit) => tokenCmAnswers("renewed"));
     vi.stubGlobal("fetch", fetchSpy);
 
     // The cached token is used as it is: no call, nothing rewritten.
@@ -123,16 +123,16 @@ describe("credentials", () => {
     expect(row.lastTokenRefreshAt).not.toBeNull();
   });
 
-  it.each(["renewal", "failed renewal"])("a %s that overlaps a re-authorize never undoes it", async (kind) => {
+  it.each(["renewal", "failed renewal"])("a %s that overlaps new credentials never undoes them", async (kind) => {
     const property = await makeChannelProperty(enterpriseId);
     const { connection } = await connectProperty(property.id, { connection: { refreshToken: encryptSecret("old-refresh") } });
-    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-      if (url.includes("/authentication/setup")) {
-        return { ok: true, status: 200, json: async () => ({ refreshToken: "new-refresh", token: "new-access", expiresIn: 86400 }) } as unknown as Response;
-      }
-      // The operator re-authorizes while the renewal is waiting for its answer.
-      await reauthorizeConnection(connection.id, { inviteCode: "fresh" });
-      return kind === "renewal" ? beds24Answers("from-old") : ({ ok: false, status: 401, json: async () => ({ error: "dead" }) } as unknown as Response);
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      // The credentials are replaced while the renewal is waiting for its answer.
+      await prisma.channelConnection.update({
+        where: { id: connection.id },
+        data: { status: "CONNECTED", ...credentialColumns({ refreshToken: "new-refresh", accessToken: "new-access" }) },
+      });
+      return kind === "renewal" ? tokenCmAnswers("from-old") : ({ ok: false, status: 401, json: async () => ({ error: "dead" }) } as unknown as Response);
     }));
 
     await getProviderContext(connection.id).catch(() => null);
@@ -153,15 +153,14 @@ describe("credentials", () => {
     expect((await testConnection(created.id)).status).toBe("CONNECTED");
   });
 
-  it("a connection on a platform account uses the account's key and cannot be re-authorized alone", async () => {
+  it("a connection on a platform account uses the account's key", async () => {
     const account = await prisma.channelProviderAccount.create({
       data: { provider: "KEYCM", name: `Partner ${randomBytes(3).toString("hex")}`, credentials: encryptCredentials({ apiKey: "partner-key" }) },
     });
-    const { connection, link } = await sellable({ provider: "KEYCM", refreshToken: null, accountId: account.id });
+    const { link } = await sellable({ provider: "KEYCM", refreshToken: null, accountId: account.id });
 
     expect(await pushAvailabilityForLink({ enterpriseId, linkId: link.id, days: 2 })).toMatchObject({ status: "PUSHED" });
     expect(fake.contexts[0] as ProviderContext).toMatchObject({ auth: "partner-key", externalPropertyId: link.externalPropertyId });
-    await expect(reauthorizeConnection(connection.id, { apiKey: "x" })).rejects.toThrow(/platform account/);
     await expect(prisma.channelProviderAccount.delete({ where: { id: account.id } })).rejects.toThrow();
   });
 });

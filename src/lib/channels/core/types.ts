@@ -29,6 +29,9 @@ export type ChannelCallLog = {
 
 export type ChannelLogSink = (entry: ChannelCallLog) => void | Promise<void>;
 
+/** The id of one room of a booking: the first keeps the booking's own id, then "id#2", "id#3". */
+export const roomBookingId = (bookingId: string, index: number) => (index === 0 ? bookingId : `${bookingId}#${index + 1}`);
+
 /** A vendor's booking, normalised into the shape this system understands. */
 export type ParsedBooking = {
   externalBookingId: string | null;
@@ -50,6 +53,11 @@ export type ParsedBooking = {
   externalRatePlanId?: string | null;
   /** The vendor's revision number for this booking, when it has one. */
   version?: number | null;
+  /** Set when the vendor's booking can cover several rooms. Each room is then its own booking
+   *  here, with the id roomBookingId() gives it, so every room holds inventory and becomes its
+   *  own reservation. `size` is how many rooms the booking has NOW: rooms stored earlier beyond
+   *  that were dropped by a change, and are marked with `cancelledStatus`. */
+  group?: { id: string; size: number; cancelledStatus: string };
   /** Populated when something required is missing or unusable. */
   problem: string | null;
 };

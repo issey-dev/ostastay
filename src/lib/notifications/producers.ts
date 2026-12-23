@@ -158,29 +158,6 @@ export async function notifyChannelBookingReview(a: {
   }
 }
 
-/** A channel-manager connection just broke — tell the people who manage integrations. */
-export async function notifyChannelConnectionFailed(a: { enterpriseId: string; connectionId: string; connectionName: string }) {
-  try {
-    const ent = await prisma.enterprise.findUnique({ where: { id: a.enterpriseId }, select: { slug: true } })
-    if (!ent) return
-    await notify({
-      type: "CHANNEL_CONNECTION_FAILED",
-      enterpriseId: a.enterpriseId,
-      propertyId: null,
-      title: "A channel connection stopped working",
-      body: a.connectionName,
-      url: `/e/${ent.slug}/hub`,
-      entityType: "ChannelConnection",
-      entityId: a.connectionId,
-      // The caller only fires on a connection that JUST broke; the hour keeps a flapping one quiet.
-      dedupeKey: `CHANNEL_CONNECTION_FAILED:${a.connectionId}:${new Date().toISOString().slice(0, 13)}`,
-      audience: { need: { module: "INTEGRATIONS" } },
-    })
-  } catch (e) {
-    console.error("[notifications] channel connection failure", e)
-  }
-}
-
 /** A maintenance task was assigned to someone — tell them (personal). */
 export async function notifyTaskAssigned(a: { enterpriseId: string; propertyId: string; assigneeId: string; actorUserId: string; taskId: string; roomNumber: string }) {
   try {

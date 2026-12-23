@@ -39,7 +39,7 @@ describe("Inbound booking conversion", () => {
     propertyId = property.id;
 
     const connection = await prisma.channelConnection.create({
-      data: { enterpriseId, propertyId, provider: "BEDS24", name: `Conv Conn ${Date.now()}`, refreshToken: "x" },
+      data: { enterpriseId, propertyId, provider: "TOKENCM", name: `Conv Conn ${Date.now()}`, refreshToken: "x" },
     });
     connectionId = connection.id;
 
@@ -128,7 +128,7 @@ describe("Inbound booking conversion", () => {
     expect(reservation!.primaryGuest.firstName).toBe("Ada");
     expect(reservation!.remarks).toContain("ok-1");
     // The channel's own booking id lands first-class on the reservation — this is what
-    // lets the desk paste a Beds24/OTA reference into reservation search and match the
+    // lets the desk paste a TokenCM/OTA reference into reservation search and match the
     // stay, rather than digging it out of the remarks text.
     expect(reservation!.externalRef).toBe("ok-1");
 

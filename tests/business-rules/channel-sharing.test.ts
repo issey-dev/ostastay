@@ -30,10 +30,8 @@ const {
   computeReadiness,
 } = await import("@/lib/channels/sharing");
 const { ForbiddenError } = await import("@/lib/scope");
-const linksRoute = await import("@/app/api/hub/property-links/route");
-const linkRoute = await import("@/app/api/hub/property-links/[id]/route");
 
-function stubBeds24(response: unknown, ok = true, status = 200) {
+function stubTokenCm(response: unknown, ok = true, status = 200) {
   vi.stubGlobal("fetch", vi.fn(async () => ({ ok, status, json: async () => response }) as unknown as Response));
 }
 
@@ -114,7 +112,7 @@ describe("Channel sharing & mapping", () => {
       })
     ).id;
 
-    stubBeds24({ refreshToken: "r", token: "a", expiresIn: 86400 });
+    stubTokenCm({ refreshToken: "r", token: "a", expiresIn: 86400 });
     connectionId = (
       await createConnection({ ...(await channelTarget(enterpriseId)), name: `Share Conn ${Date.now()}`, setup: { inviteCode: "x" } })
     ).id;
@@ -131,7 +129,7 @@ describe("Channel sharing & mapping", () => {
 
   it("refuses to link one property through two channel-manager connections", async () => {
     const property = await makeProperty(enterpriseId, "Double");
-    stubBeds24({ refreshToken: "r2", token: "a2", expiresIn: 86400 });
+    stubTokenCm({ refreshToken: "r2", token: "a2", expiresIn: 86400 });
     const secondConnection = await createConnection({
       ...(await channelTarget(enterpriseId)),
       name: `Second ${Date.now()}`,
@@ -306,35 +304,4 @@ describe("Channel sharing & mapping", () => {
   // ---------------------------------------------------------------------------
   // Access control
   // ---------------------------------------------------------------------------
-
-  it("a PROPERTY-scoped admin sees their own property's link only, and enterprises cannot see each other's links", async () => {
-    const other = await makeProperty(enterpriseId, "NotMine");
-    await connectProperty(other.id);
-    const scoped = (await connectProperty(scopedPropertyId)).link;
-    const get = (propertyId: string) =>
-      linksRoute.GET(new Request(`http://localhost/api/hub/property-links?propertyId=${propertyId}`));
-
-    cookieJar.clear();
-    await createSession(propertyScopedUserId);
-    const own = await get(scopedPropertyId);
-    expect(own.status).toBe(200);
-    expect((await own.json()).link.id).toBe(scoped.id);
-    expect((await get(other.id)).status).toBe(403);
-    await destroySession();
-
-    // The other enterprise has links of its own in the same DB; none must leak.
-    expect(await listPropertyLinks(otherEnterpriseId)).toEqual([]);
-  });
-
-  it("the Hub cannot link or unlink a property — Uppsolut connects it from the Osta console", async () => {
-    const property = await makeProperty(enterpriseId, "HubLink");
-    const { link } = await connectProperty(property.id);
-    cookieJar.clear();
-    await createSession(adminId);
-    expect((await linksRoute.POST()).status).toBe(403);
-    expect((await linkRoute.DELETE()).status).toBe(403);
-    await destroySession();
-    expect(await prisma.channelPropertyLink.count({ where: { id: link.id } })).toBe(1);
-  });
-
 });

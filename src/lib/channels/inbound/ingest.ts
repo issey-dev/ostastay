@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db";
 import { perNightTypeAvailability } from "@/lib/availability";
-import type { ParsedBooking } from "@/lib/channels/core/types";
+import { roomBookingId, type ParsedBooking } from "@/lib/channels/core/types";
 import { stripCardData } from "@/lib/channels/core/card-data";
 import { reconcileConvertedBooking } from "@/lib/channels/inbound/reconcile";
 
@@ -58,20 +58,22 @@ async function resolveRoomType(connectionId: string, externalRoomId: string | nu
  * Would accepting this booking exceed what we actually have?
  *
  * Checks every night of the stay against the SAME availability calculation the rest of the
- * app uses. Note this asks about availability as it stands now — the booking itself is not
- * yet a Reservation, so it is not counted twice.
+ * app uses. A booking that is already a reservation must not count against itself, nor must the
+ * rooms its latest revision gave up: `ownReservationIds`.
  */
 async function detectOverbooking(opts: {
   propertyId: string;
   roomTypeId: string;
   arrival: Date;
   departure: Date;
+  ownReservationIds: string[];
 }): Promise<{ isOverbooking: boolean; note: string | null }> {
   const nights = await perNightTypeAvailability({
     propertyId: opts.propertyId,
     roomTypeId: opts.roomTypeId,
     startDate: opts.arrival,
     endDate: opts.departure,
+    excludeReservationIds: opts.ownReservationIds,
   });
 
   const full = nights.filter((n) => n.available <= 0);
@@ -84,6 +86,24 @@ async function detectOverbooking(opts: {
         ? `No rooms of this type are available for any night of this stay (${full.length} night(s))`
         : `No rooms of this type are available on ${full.map((n) => n.date).join(", ")}`,
   };
+}
+
+/** The reservations already made for this booking, and for rooms its latest revision no longer has. */
+async function ownReservations(connectionId: string, parsed: ParsedBooking): Promise<string[]> {
+  const { group } = parsed;
+  const kept = group ? Array.from({ length: group.size }, (_, i) => roomBookingId(group.id, i)) : [];
+  const rows = await prisma.channelInboundBooking.findMany({
+    where: {
+      connectionId,
+      reservationId: { not: null },
+      OR: [
+        { externalBookingId: parsed.externalBookingId! },
+        ...(group ? [{ externalBookingId: { startsWith: `${group.id}#`, notIn: kept } }] : []),
+      ],
+    },
+    select: { reservationId: true },
+  });
+  return rows.map((r) => r.reservationId!);
 }
 
 /**
@@ -140,6 +160,7 @@ export async function ingestBooking(opts: {
       roomTypeId: mapping.roomTypeId,
       arrival: parsed.arrival,
       departure: parsed.departure,
+      ownReservationIds: await ownReservations(connectionId, parsed),
     });
   }
 
@@ -204,7 +225,9 @@ export async function ingestBooking(opts: {
     if (updated.count === 0) {
       return { externalBookingId: parsed.externalBookingId, status: "STALE", inventoryChanged: false, isOverbooking: false };
     }
+    const droppedRooms = await cancelDroppedRooms({ connectionId, parsed, isCancelled });
     const inventoryChanged =
+      droppedRooms ||
       existing.channelStatus !== data.channelStatus ||
       existing.roomTypeId !== data.roomTypeId ||
       existing.arrival?.getTime() !== data.arrival?.getTime() ||
@@ -229,6 +252,17 @@ export async function ingestBooking(opts: {
     };
   }
 
+  // A room that a newer revision already dropped, arriving late: storing it would hold a room
+  // the guest gave up.
+  if (parsed.group && parsed.externalBookingId !== parsed.group.id && data.externalVersion !== null) {
+    const newer = await prisma.channelInboundBooking.count({
+      where: { connectionId, externalBookingId: parsed.group.id, externalVersion: { gt: data.externalVersion } },
+    });
+    if (newer > 0) {
+      return { externalBookingId: parsed.externalBookingId, status: "STALE", inventoryChanged: false, isOverbooking: false };
+    }
+  }
+
   await prisma.channelInboundBooking.create({ data });
   return {
     externalBookingId: parsed.externalBookingId,
@@ -237,6 +271,38 @@ export async function ingestBooking(opts: {
     isOverbooking: overbooking.isOverbooking,
     problem: data.problem ?? undefined,
   };
+}
+
+/**
+ * Rooms stored for this booking that its latest revision no longer has: mark each as cancelled at
+ * the channel, which frees the room or, once it is a reservation, follows the owner's rule for
+ * cancellations (reconcile.ts). Runs once per delivery, with the booking's first room.
+ */
+async function cancelDroppedRooms(opts: {
+  connectionId: string;
+  parsed: ParsedBooking;
+  isCancelled: (status: string | null) => boolean;
+}): Promise<boolean> {
+  const { connectionId, parsed, isCancelled } = opts;
+  const { group } = parsed;
+  if (!group || parsed.externalBookingId !== group.id) return false;
+
+  const kept = new Set(Array.from({ length: group.size }, (_, i) => roomBookingId(group.id, i)));
+  const rooms = await prisma.channelInboundBooking.findMany({
+    where: { connectionId, externalBookingId: { startsWith: `${group.id}#` } },
+    select: { id: true, externalBookingId: true, channelStatus: true, status: true },
+  });
+  let changed = false;
+  for (const room of rooms) {
+    if (kept.has(room.externalBookingId) || isCancelled(room.channelStatus)) continue;
+    await prisma.channelInboundBooking.update({
+      where: { id: room.id },
+      data: { channelStatus: group.cancelledStatus, externalVersion: parsed.version ?? undefined },
+    });
+    if (room.status === "CONVERTED") await reconcileConvertedBooking(room.id);
+    changed = true;
+  }
+  return changed;
 }
 
 /** Ingest a batch, isolating failures so one bad booking cannot drop the rest. */

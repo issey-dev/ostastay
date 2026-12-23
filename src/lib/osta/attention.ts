@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db"
 import { computeLicenseState } from "@/lib/license"
-import { CONNECTION_STATUS, MANAGED_BY } from "@/lib/channels/connection"
+import { CONNECTION_STATUS } from "@/lib/channels/connection"
+import { failingConnectionsWhere, ostaConnectionError, ostaConnectionStatus } from "@/lib/channels/status"
 
 // What the Osta console needs someone to act on. Shared by the sidebar (counts on its
 // items) and the Today page (the full list), so the badge on "Properties" and the
@@ -21,8 +22,7 @@ export async function getOstaNavCounts(now: Date = new Date()): Promise<OstaNavC
     prisma.property.count({ where: { status: "PENDING" } }),
     prisma.licenseInvoice.count({ where: { status: "ISSUED" } }),
     prisma.supportAccessGrant.count({ where: { status: "APPROVED", expiresAt: { gt: now } } }),
-    // Only Uppsolut-run connections: an enterprise's own is theirs to fix (DECISIONS.md 2026-11-07).
-    prisma.channelConnection.count({ where: { status: CONNECTION_STATUS.ERROR, managedBy: MANAGED_BY.OSTA } }),
+    prisma.channelConnection.count({ where: failingConnectionsWhere() }),
   ])
   return { pendingProperties, unpaidInvoices, liveSupportGrants, failingChannels }
 }
@@ -106,14 +106,12 @@ export async function getOstaToday(now: Date = new Date()) {
         select: { id: true, invoiceNo: true, amount: true, discountAmount: true, currency: true, issuedAt: true, dueAt: true, enterprise: { select: { id: true, name: true } } },
         orderBy: { issuedAt: "asc" },
       }),
-      // Inbox: Uppsolut-run connections only (an enterprise's own is theirs to fix and its
-      // error text is not Osta's to read). The KPI counts below are status-only, all of them.
       prisma.channelConnection.findMany({
-        where: { status: CONNECTION_STATUS.ERROR, managedBy: MANAGED_BY.OSTA },
-        select: { id: true, name: true, lastError: true, lastHealthCheckAt: true, enterprise: { select: { name: true } }, property: { select: { name: true } } },
+        where: failingConnectionsWhere(),
+        select: { id: true, name: true, provider: true, status: true, lastError: true, lastHealthCheckAt: true, enterprise: { select: { name: true } }, property: { select: { name: true } } },
         orderBy: { lastHealthCheckAt: "desc" },
       }),
-      prisma.channelConnection.groupBy({ by: ["status"], _count: { _all: true } }),
+      prisma.channelConnection.findMany({ select: { provider: true, status: true } }),
       prisma.supportAccessGrant.findMany({
         where: { status: "APPROVED", expiresAt: { gt: now } },
         select: { id: true, expiresAt: true, reason: true, enterprise: { select: { id: true, name: true } } },
@@ -199,7 +197,7 @@ export async function getOstaToday(now: Date = new Date()) {
     connectionName: c.name,
     enterpriseName: c.enterprise.name,
     propertyName: c.property.name,
-    lastError: c.lastError,
+    lastError: ostaConnectionError(c),
     lastHealthCheckAt: c.lastHealthCheckAt?.toISOString() ?? null,
   }))
 
@@ -221,7 +219,7 @@ export async function getOstaToday(now: Date = new Date()) {
     })
     .sort((a, b) => a.date.localeCompare(b.date))
 
-  const channelCount = (status: string) => channelTotals.find((t) => t.status === status)?._count._all ?? 0
+  const channelsConnected = channelTotals.filter((c) => ostaConnectionStatus(c) === CONNECTION_STATUS.CONNECTED).length
 
   return {
     // Inbox order: things that block a customer first (approvals, failing channels), then
@@ -237,8 +235,8 @@ export async function getOstaToday(now: Date = new Date()) {
       overdueCount,
       renewals30: renewals.filter((r) => new Date(r.date).getTime() <= now.getTime() + 30 * DAY_MS).length,
       graceCount: licensed.filter((e) => e.state === "GRACE").length,
-      channelsConnected: channelCount(CONNECTION_STATUS.CONNECTED),
-      channelsFailing: channelCount(CONNECTION_STATUS.ERROR),
+      channelsConnected,
+      channelsFailing: failingChannels.length,
     },
     renewals,
     liveGrants: liveGrants.map((g) => ({

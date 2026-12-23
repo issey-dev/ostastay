@@ -10,11 +10,12 @@
 //
 // Refuses to run against anything but a local database. Uses the real ingest / convert /
 // reconcile code, so what you see is what a real webhook would do. The demo connection has
-// sharing OFF and a dummy credential, so nothing is ever sent anywhere.
+// sharing OFF and no credential, so nothing is ever sent anywhere.
 import { prisma } from "../../src/lib/db";
 import { ingestBooking } from "../../src/lib/channels/inbound/ingest";
 import { convertInboundBooking } from "../../src/lib/channels/inbound/convert";
-import { beds24Provider } from "../../src/lib/channels/providers/beds24";
+import { zimmerStackProvider } from "../../src/lib/channels/providers/zimmerstack";
+import { zimmerStackInfo } from "../../src/lib/channels/providers/zimmerstack/info";
 import { resolveBusinessDate } from "../../src/lib/business-date";
 
 const url = process.env.DATABASE_URL ?? "";
@@ -54,9 +55,8 @@ async function ensureDemoConnection() {
       data: {
         enterpriseId: property!.enterpriseId,
         propertyId: property!.id,
-        provider: "BEDS24",
+        provider: zimmerStackInfo.id,
         name: `Demo channel (${property!.code})`,
-        refreshToken: "demo-not-a-real-token",
         status: "CONNECTED",
       },
     });
@@ -93,8 +93,8 @@ async function deliver(connectionId: string, raw: Record<string, unknown>) {
     connectionId,
     raw,
     source: "WEBHOOK",
-    parse: beds24Provider.parseBooking,
-    isCancelled: beds24Provider.isCancelledStatus,
+    parse: zimmerStackProvider.parseBooking,
+    isCancelled: zimmerStackProvider.isCancelledStatus,
   });
 }
 
@@ -126,18 +126,14 @@ if (cmd === "create") {
   const arrival = addDays(resolveBusinessDate(property), 14 + n);
   await deliver(connection.id, {
     id: externalBookingId,
-    roomId: 9001,
-    arrival: ymd(arrival),
-    departure: ymd(addDays(arrival, 2)),
-    status: "confirmed",
-    numAdult: 2,
-    numChild: 0,
-    firstName: "Demo",
-    lastName: `Guest ${n}`,
-    email: `demo.guest${n}@example.com`,
-    price: 480,
-    currency: "USD",
-    referer: "Booking.com",
+    version: 1,
+    status: "CONFIRMED",
+    channel: { otaName: "Booking.com" },
+    room: { roomTypeId: 9001 },
+    stay: { checkIn: ymd(arrival), checkOut: ymd(addDays(arrival, 2)) },
+    occupancy: { adults: 2, children: 0 },
+    guest: { firstName: "Demo", lastName: `Guest ${n}`, email: `demo.guest${n}@example.com` },
+    amounts: { total: 480, currency: "USD" },
   });
   const row = await findDemo(connection.id, externalBookingId);
   const result = await convertInboundBooking(row.id);
@@ -154,17 +150,18 @@ if (cmd === "create") {
     process.exit(1);
   }
   const row = await findDemo(connection.id, ref);
-  const raw = lastRaw(row);
+  const last = lastRaw(row);
+  // Each change carries a higher version, or it is ignored as stale.
+  const raw = { ...last, version: Number(last.version ?? 1) + 1 };
   if (cmd === "cancel") {
-    await deliver(connection.id, { ...raw, status: "cancelled" });
+    await deliver(connection.id, { ...raw, status: "CANCELLED" });
   } else {
     const a = row.arrival ? addDays(new Date(Date.UTC(row.arrival.getFullYear(), row.arrival.getMonth(), row.arrival.getDate())), 1) : null;
     const d = row.departure ? addDays(new Date(Date.UTC(row.departure.getFullYear(), row.departure.getMonth(), row.departure.getDate())), 1) : null;
     await deliver(connection.id, {
       ...raw,
-      ...(a ? { arrival: ymd(a) } : {}),
-      ...(d ? { departure: ymd(d) } : {}),
-      numAdult: (row.adults ?? 2) + 1,
+      ...(a && d ? { stay: { checkIn: ymd(a), checkOut: ymd(d) } } : {}),
+      occupancy: { adults: (row.adults ?? 2) + 1, children: 0 },
     });
   }
   const after = await prisma.channelInboundBooking.findUniqueOrThrow({ where: { id: row.id }, include: { reservation: { select: { status: true } } } });

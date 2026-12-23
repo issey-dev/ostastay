@@ -1,4 +1,5 @@
-import { beds24Info } from "@/lib/channels/providers/beds24/info";
+import type { ServiceAddon } from "@/lib/modules";
+import { zimmerStackInfo } from "@/lib/channels/providers/zimmerstack/info";
 
 // What the screens need to know about each channel manager: its name and its own wording.
 // Kept apart from registry.ts so browser code never pulls in a vendor's API client.
@@ -22,6 +23,13 @@ export type ProviderInfo = {
   propertyIdHelp: string;
   /** What to ask for when connecting; the values go to the provider's connect(). */
   setupFields: readonly SetupField[];
+  /** Runs only on Uppsolut's own account (accounts.ts): `setupFields` then set that account up, and
+   *  customers cannot connect themselves. */
+  platformAccountOnly: boolean;
+  /** The paid add-on an enterprise needs for it (licence.ts). Absent: open to everyone. */
+  addonModule?: ServiceAddon;
+  /** SIGNATURE vendors: what their webhook secret looks like. */
+  webhookSecretPattern?: { regex: RegExp; message: string };
   /** Where the operator gets the invite code. */
   inviteCodeHelp: string;
   /** Finishes "Copy this now and …". */
@@ -32,12 +40,12 @@ export type ProviderInfo = {
 };
 
 /** Channel managers a property can be connected to. */
-export const ACTIVE_PROVIDER_INFO: readonly ProviderInfo[] = [beds24Info];
+export const ACTIVE_PROVIDER_INFO: readonly ProviderInfo[] = [zimmerStackInfo];
 
 /** Removed channel managers: keep `{ id, displayName }` here when a provider folder is
  *  deleted, so its history still shows its name (CHANNEL_PROVIDERS_PLAN.md, "Removing a
  *  vendor"). */
-export const RETIRED_PROVIDERS: readonly { id: string; displayName: string }[] = [];
+export const RETIRED_PROVIDERS: readonly { id: string; displayName: string }[] = [{ id: "BEDS24", displayName: "Beds24" }];
 
 function retiredInfo(id: string, displayName: string): ProviderInfo {
   return {
@@ -47,6 +55,7 @@ function retiredInfo(id: string, displayName: string): ProviderInfo {
     propertyIdExample: "",
     propertyIdHelp: "",
     setupFields: [],
+    platformAccountOnly: false,
     inviteCodeHelp: "",
     webhookHelp: `paste it into ${displayName}`,
     rateIdColumn: "Channel rate ID",

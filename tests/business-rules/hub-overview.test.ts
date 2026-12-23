@@ -79,34 +79,48 @@ describe("Hub Overview", () => {
     expect(banners.some((b) => b.id === `${beachId}:room-types` || b.id === `${beachId}:rooms`)).toBe(false);
   });
 
-  it("shows each property's channel-manager status, and a banner only when the connection fails", async () => {
-    const { connection } = await connectProperty(beachId, { syncEnabled: true });
+  it("tells the hotel only whether its channel manager is connected", async () => {
+    const { connection } = await connectProperty(beachId, { syncEnabled: true, connection: { status: "CONNECTED" } });
+    const beach = (o: Awaited<ReturnType<typeof overviewFor>>) => o.channels?.find((c) => c.propertyId === beachId);
     let overview = await overviewFor(adminId);
-    expect(overview.channels?.find((c) => c.propertyId === beachId)?.status).toBe("ACTIVE");
-    expect(overview.channels?.find((c) => c.propertyId === lagoonId)?.status).toBe("NOT_CONNECTED");
-    expect(overview.banners.some((b) => b.id === `${beachId}:channel-error`)).toBe(false);
+    expect(beach(overview)?.connected).toBe(true);
+    expect(overview.channels?.find((c) => c.propertyId === lagoonId)?.connected).toBe(false);
 
-    await prisma.channelConnection.update({ where: { id: connection.id }, data: { status: "ERROR", lastError: "Refresh token expired" } });
+    // What went wrong is Uppsolut's to see and fix: no reason, no banner.
+    await prisma.channelConnection.update({ where: { id: connection.id }, data: { status: "ERROR", lastError: "Key was revoked" } });
     overview = await overviewFor(adminId);
-    const error = overview.banners.find((b) => b.id === `${beachId}:channel-error`);
-    expect(error?.detail).toBe("Refresh token expired");
+    expect(beach(overview)?.connected).toBe(false);
+    expect(JSON.stringify(overview)).not.toContain("Key was revoked");
+    expect(overview.banners.some((b) => b.id.includes(":channel-"))).toBe(false);
   });
 
-  it("warns a week before a channel credential lapses from lack of refreshing", async () => {
-    const { connection } = await connectProperty(lagoonId, { connection: { status: "CONNECTED", lastTokenRefreshAt: new Date(Date.now() - 25 * 24 * 60 * 60 * 1000) } });
-    const banner = (await overviewFor(adminId)).banners.find((b) => b.id === `${lagoonId}:channel-token`);
-    expect(banner?.severity).toBe("warning");
-    expect(banner?.title).toContain("5 days");
-    await prisma.channelConnection.delete({ where: { id: connection.id } });
+  it("names an overbooked stay still to come until it is acknowledged", async () => {
+    const { id: connectionId } = await prisma.channelConnection.findUniqueOrThrow({ where: { propertyId: beachId } });
+    const day = (n: number) => new Date(Date.now() + n * 86_400_000);
+    const book = (externalBookingId: string, arrival: Date, departure: Date) =>
+      prisma.channelInboundBooking.create({
+        data: { enterpriseId, propertyId: beachId, connectionId, externalBookingId, source: "POLL", rawPayload: "{}", isOverbooking: true, arrival, departure },
+      });
+    await book("OTA-PAST", day(-9), day(-7));
+    const coming = await book("OTA-COMING", day(5), day(7));
+    const banner = async () => (await overviewFor(adminId)).banners.find((b) => b.id === `${beachId}:overbookings`);
+    expect((await banner())?.detail).toContain("OTA-COMING");
+    expect((await banner())?.detail).not.toContain("OTA-PAST");
+    await prisma.channelInboundBooking.update({ where: { id: coming.id }, data: { acknowledgedAt: new Date() } });
+    expect(await banner()).toBeUndefined();
   });
 
-  it("shows a background job only when its latest run failed", async () => {
-    await prisma.jobRun.create({ data: { enterpriseId, jobName: "channel-keepalive", status: "SUCCEEDED", finishedAt: new Date() } });
-    expect((await overviewFor(adminId)).banners.some((b) => b.id.startsWith("enterprise:job:"))).toBe(false);
-    await prisma.jobRun.create({ data: { enterpriseId, jobName: "channel-keepalive", status: "FAILED", error: "Beds24 unreachable", finishedAt: new Date() } });
-    const job = (await overviewFor(adminId)).banners.find((b) => b.id === "enterprise:job:channel-keepalive");
-    expect(job?.severity).toBe("critical");
-    expect(job?.href).toBeUndefined();
+  it("shows a background job only when its latest run failed, and never the channel manager's", async () => {
+    const run = (jobName: string, status: string) =>
+      prisma.jobRun.create({ data: { enterpriseId, jobName, status, error: status === "FAILED" ? "It broke" : null, finishedAt: new Date() } });
+    const failed = async () => (await overviewFor(adminId)).banners.filter((b) => b.id.startsWith("enterprise:job:"));
+    await run("night-audit-scheduled", "SUCCEEDED");
+    await run("channel-ari-push", "FAILED");
+    expect(await failed()).toEqual([]);
+    await run("night-audit-scheduled", "FAILED");
+    const [job] = await failed();
+    expect(job).toMatchObject({ id: "enterprise:job:night-audit-scheduled", severity: "critical" });
+    expect(job.href).toBeUndefined();
   });
 
   it("warns that scheduled jobs stopped only when a property relies on a scheduled Night Audit", async () => {

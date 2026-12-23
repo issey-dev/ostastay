@@ -91,8 +91,7 @@ function StatCard({ label, value, sub, alert }: { label: string; value: string; 
 }
 
 // The detail sections of the Osta Monitoring page (src/components/osta/monitoring/…):
-// "queries" (live in-memory query metrics), "api" (channel-manager API, Uppsolut-run
-// connections only), "jobs" and "storage". The page owns the enterprise / property scope
+// "queries" (live in-memory query metrics), "api" (channel-manager API), "jobs" and "storage". The page owns the enterprise / property scope
 // and the refresh, and passes them in; "" = everything.
 export type DbHealthView = "queries" | "api" | "jobs" | "storage"
 

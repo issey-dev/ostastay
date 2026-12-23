@@ -24,13 +24,12 @@ const { createConnection, setRateLimitPauseThreshold, isRateLimitPaused } = awai
 );
 const { pushAvailabilityForLink } = await import("@/lib/channels/push");
 const { pollConnection } = await import("@/lib/channels/inbound/poll");
-const connectionByIdRoute = await import("@/app/api/hub/connections/[id]/route");
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** A response whose headers actually work, unlike the plain object stubs used elsewhere —
  *  extractRateLimit() needs a real `.get()`. */
-function stubBeds24WithHeaders(
+function stubTokenCmWithHeaders(
   response: unknown,
   rateLimitHeaders: Record<string, string> | null,
   ok = true,
@@ -49,7 +48,7 @@ function stubBeds24WithHeaders(
   return spy;
 }
 
-describe("Beds24 rate-limit handling", () => {
+describe("TokenCM rate-limit handling", () => {
   let enterpriseId: string;
   let adminId: string;
 
@@ -88,7 +87,7 @@ describe("Beds24 rate-limit handling", () => {
   });
 
   it("captures the rate-limit headers off a real exchange onto the connection", async () => {
-    stubBeds24WithHeaders(
+    stubTokenCmWithHeaders(
       { refreshToken: "r", token: "a", expiresIn: 86400 },
       { "X-FiveMinCreditLimit": "300", "X-FiveMinCreditLimit-Remaining": "287", "X-FiveMinCreditLimit-ResetsIn": "120" }
     );
@@ -105,7 +104,7 @@ describe("Beds24 rate-limit handling", () => {
   });
 
   it("leaves the rate-limit fields untouched when the response carries no such headers", async () => {
-    stubBeds24WithHeaders({ refreshToken: "r2", token: "a2", expiresIn: 86400 }, null);
+    stubTokenCmWithHeaders({ refreshToken: "r2", token: "a2", expiresIn: 86400 }, null);
 
     const created = await createConnection({ ...(await channelTarget(enterpriseId)), name: `RL Absent ${Date.now()}`, setup: { inviteCode: "y" } });
 
@@ -135,7 +134,7 @@ describe("Beds24 rate-limit handling", () => {
 
   describe("setRateLimitPauseThreshold", () => {
     it("rejects a negative or non-integer threshold", async () => {
-      stubBeds24WithHeaders({ refreshToken: "r3", token: "a3", expiresIn: 86400 }, null);
+      stubTokenCmWithHeaders({ refreshToken: "r3", token: "a3", expiresIn: 86400 }, null);
       const created = await createConnection({ ...(await channelTarget(enterpriseId)), name: `RL Validate ${Date.now()}`, setup: { inviteCode: "z" } });
 
       await expect(setRateLimitPauseThreshold(created.id, -1)).rejects.toThrow();
@@ -143,7 +142,7 @@ describe("Beds24 rate-limit handling", () => {
     });
 
     it("saves a valid threshold and clears it back to null", async () => {
-      stubBeds24WithHeaders({ refreshToken: "r4", token: "a4", expiresIn: 86400 }, null);
+      stubTokenCmWithHeaders({ refreshToken: "r4", token: "a4", expiresIn: 86400 }, null);
       const created = await createConnection({ ...(await channelTarget(enterpriseId)), name: `RL Save ${Date.now()}`, setup: { inviteCode: "w" } });
 
       const saved = await setRateLimitPauseThreshold(created.id, 25);
@@ -154,25 +153,8 @@ describe("Beds24 rate-limit handling", () => {
     });
   });
 
-  it("the Hub sets its own self-throttle floor — the credit pool is the enterprise's own Beds24 account", async () => {
-    stubBeds24WithHeaders({ refreshToken: "r5", token: "a5", expiresIn: 86400 }, null);
-    const created = await createConnection({ ...(await channelTarget(enterpriseId)), name: `RL Route ${Date.now()}`, setup: { inviteCode: "v" } });
-
-    cookieJar.clear();
-    await createSession(adminId);
-    const patch = (body: unknown) =>
-      connectionByIdRoute.PATCH(new Request("http://localhost/x", { method: "PATCH", body: JSON.stringify(body) }), {
-        params: Promise.resolve({ id: created.id }),
-      });
-    expect((await patch({ rateLimitPauseThreshold: 25 })).status).toBe(200);
-    expect((await prisma.channelConnection.findUniqueOrThrow({ where: { id: created.id } })).rateLimitPauseThreshold).toBe(25);
-    // A floor that can never be reached is refused rather than silently disabling the feature.
-    expect((await patch({ rateLimitPauseThreshold: -1 })).status).toBe(400);
-    await destroySession();
-  });
-
   // ---------------------------------------------------------------------------
-  // Self-throttling — push and poll must both refuse to call Beds24 while paused,
+  // Self-throttling — push and poll must both refuse to call TokenCM while paused,
   // and must not make the outbound call at all (not just report a skip after the fact).
   // ---------------------------------------------------------------------------
 
@@ -194,7 +176,7 @@ describe("Beds24 rate-limit handling", () => {
         data: {
           enterpriseId,
           propertyId: property.id,
-          provider: "BEDS24",
+          provider: "TOKENCM",
           name: `RL Paused ${Date.now()}`,
           refreshToken: "stored",
           rateLimitPauseThreshold: 10,
@@ -224,7 +206,7 @@ describe("Beds24 rate-limit handling", () => {
       expect(fetchSpy).not.toHaveBeenCalled();
     });
 
-    it("a dry run is exempt from the pause, since it never calls Beds24", async () => {
+    it("a dry run is exempt from the pause, since it never calls TokenCM", async () => {
       const { link } = await makePausedConnectionAndLink();
       const fetchSpy = vi.fn();
       vi.stubGlobal("fetch", fetchSpy);

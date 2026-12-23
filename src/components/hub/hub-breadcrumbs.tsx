@@ -19,14 +19,6 @@ function matchItem(items: HubNavItem[], rest: string): HubNavItem | undefined {
     .sort((a, b) => b.path.length - a.path.length)[0]
 }
 
-// A child item's parent: the item whose path its own path extends (channel-manager/mapping
-// → channel-manager).
-function parentOf(items: HubNavItem[], item: HubNavItem): HubNavItem | undefined {
-  if (!item.child) return undefined
-  const parentPath = item.path.split("/").slice(0, -1).join("/")
-  return items.find((i) => i.path === parentPath)
-}
-
 function crumbsFor(pathname: string, slug: string): Crumb[] {
   const root = `/e/${slug}/hub`
   if (!pathname.startsWith(root)) return []
@@ -44,11 +36,7 @@ function crumbsFor(pathname: string, slug: string): Crumb[] {
     const item = matchItem(PROPERTY_NAV, tail.slice(1).join("/"))
     // The Channel Manager has its own sidebar entry, so its trail starts there, not at Controls.
     const crumbs: Crumb[] = item?.ownEntry ? [] : [{ label: home?.title ?? "Controls", href: `${root}/p/${propertyId}` }]
-    if (item) {
-      const parent = parentOf(PROPERTY_NAV, item)
-      if (parent) crumbs.push({ label: parent.title, href: propertyHref(slug, propertyId, parent) })
-      crumbs.push({ label: item.title, href: propertyHref(slug, propertyId, item) })
-    }
+    if (item) crumbs.push({ label: item.title, href: propertyHref(slug, propertyId, item) })
     return crumbs
   }
   return []

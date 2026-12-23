@@ -295,8 +295,10 @@ export async function perNightTypeAvailability(opts: {
   startDate: Date;
   endDate: Date;
   blockStatusIn?: string[];
+  /** Count as if these reservations did not exist. */
+  excludeReservationIds?: string[];
 }): Promise<NightAvailability[]> {
-  const { propertyId, roomTypeId, startDate, endDate, blockStatusIn } = opts;
+  const { propertyId, roomTypeId, startDate, endDate, blockStatusIn, excludeReservationIds = [] } = opts;
   const windowStart = dayStartMs(startDate);
   const windowEnd = dayStartMs(endDate);
   if (windowEnd <= windowStart) return [];
@@ -311,6 +313,7 @@ export async function perNightTypeAvailability(opts: {
       startDate: { lt: new Date(windowEnd) },
       endDate: { gt: new Date(windowStart) },
       reservation: { propertyId, status: { in: INVENTORY_HOLDING_STATUSES } },
+      ...(excludeReservationIds.length > 0 ? { reservationId: { notIn: excludeReservationIds } } : {}),
     },
     select: { startDate: true, endDate: true },
   });

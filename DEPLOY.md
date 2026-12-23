@@ -132,8 +132,8 @@ From there, create your hotel's own enterprise and its properties through the ap
 ## 7. Schedule the background jobs
 
 The job runner runs each property's **scheduled Night Audit** (Hub › the property › Night
-Audit), keeps channel-manager credentials alive (Beds24 refresh tokens expire after 30
-days idle) and prunes the exchange log. Nothing calls it automatically — add a host cron
+Audit), exchanges rooms, prices and bookings with the channel manager and prunes the
+exchange log. Nothing calls it automatically — add a host cron
 entry, using the same `CRON_SECRET` you put in `.env`. Run it **every 15 minutes**: a
 scheduled audit starts at the first run after its set time, so an hourly cron can start
 it up to an hour late.

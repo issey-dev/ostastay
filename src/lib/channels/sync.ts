@@ -1,8 +1,10 @@
 import { prisma } from "@/lib/db";
 import { ForbiddenError } from "@/lib/scope";
 import { perNightTypeAvailability, formatLocalDay } from "@/lib/availability";
+import { assignUnits } from "@/lib/channels/units";
 import { resolveRatesForLink } from "@/lib/channels/rates";
 import { getProvider } from "@/lib/channels/providers/registry";
+import type { ProviderCapabilities } from "@/lib/channels/provider";
 
 // The outbound half of the sync engine: what we would publish to the channel manager for a
 // linked property, and why.
@@ -42,6 +44,19 @@ export type ChannelNight = {
    * rooms on sale for nothing. See src/lib/channels/rates.ts.
    */
   prices: Record<string, number>;
+  /**
+   * For PER_OCCUPANCY vendors only: rate id, then number of adults (1 up to the room type's
+   * maximum), then the price the PMS would charge. As with `prices`, absent means unknown.
+   */
+  occupancyPrices?: Record<string, Record<number, number>>;
+};
+
+/** One physical room, for UNIT vendors, where every room is its own listing. */
+export type ChannelUnitPlan = {
+  roomId: string;
+  roomNumber: string;
+  /** Closed: a stop-sale, not merely taken. */
+  nights: { date: string; available: boolean; closed: boolean }[];
 };
 
 export type ChannelRoomTypePlan = {
@@ -49,7 +64,11 @@ export type ChannelRoomTypePlan = {
   roomTypeName: string;
   roomTypeCode: string;
   externalRoomId: string;
+  /** Every channel rate id mapped for this room type, priced or not. */
+  rateIds: string[];
   nights: ChannelNight[];
+  /** For UNIT vendors only. */
+  units?: ChannelUnitPlan[];
 };
 
 export type ChannelAvailabilityPlan = {
@@ -58,6 +77,10 @@ export type ChannelAvailabilityPlan = {
   propertyName: string;
   externalPropertyId: string;
   syncEnabled: boolean;
+  /** Every price in the plan is in this currency. */
+  currency: string;
+  /** What this channel manager does with a night that has no price, for the preview. */
+  unpricedNights: ProviderCapabilities["unpricedNights"];
   from: string;
   to: string;
   roomTypes: ChannelRoomTypePlan[];
@@ -96,7 +119,7 @@ export async function computeChannelAvailability(opts: {
     where: { id: linkId },
     include: {
       connection: { select: { enterpriseId: true, provider: true } },
-      property: { select: { id: true, name: true } },
+      property: { select: { id: true, name: true, defaultCurrency: true } },
       roomTypeMaps: true,
     },
   });
@@ -107,9 +130,10 @@ export async function computeChannelAvailability(opts: {
   const roomTypes = await prisma.roomType.findMany({
     where: { propertyId: link.propertyId },
     orderBy: { name: "asc" },
-    select: { id: true, name: true, code: true, isActive: true, isPseudo: true },
+    select: { id: true, name: true, code: true, isActive: true, isPseudo: true, baseOccupancy: true, maxOccupancy: true },
   });
 
+  const { pricingModel, inventoryModel, unpricedNights } = getProvider(link.connection.provider).capabilities;
   const mapByRoomTypeId = new Map(link.roomTypeMaps.map((m) => [m.roomTypeId, m]));
 
   // One query for every stop-sale in the window, rather than per room type per night.
@@ -177,32 +201,49 @@ export async function computeChannelAvailability(opts: {
       blockStatusIn: BLOCK_STATUSES_THAT_HOLD,
     });
 
+    const channelNights = nights.map((n): ChannelNight => {
+      const closed = isClosed(rt.id, n.date);
+
+      // Only rate plans with a resolvable price for THIS night appear. An unpriced night
+      // is omitted rather than zeroed — see rates.ts.
+      const prices: Record<string, number> = {};
+      const occupancyPrices: ChannelNight["occupancyPrices"] = pricingModel === "PER_OCCUPANCY" ? {} : undefined;
+      for (const plan of ratesByRoomType.get(rt.id) ?? []) {
+        const price = plan.prices[n.date];
+        if (price == null) continue;
+        prices[plan.externalRateId] = price;
+        if (occupancyPrices) {
+          const extra = plan.extraAdult[n.date] ?? 0;
+          occupancyPrices[plan.externalRateId] = Object.fromEntries(
+            Array.from({ length: rt.maxOccupancy }, (_, i) => i + 1).map((adults) => [
+              adults,
+              Math.round((price + Math.max(0, adults - rt.baseOccupancy) * extra) * 100) / 100,
+            ])
+          );
+        }
+      }
+
+      // Channel bookings received but not yet converted into reservations still hold a
+      // room — see pendingChannelHolds(). Clamped at 0, same as every other count here.
+      const pending = pendingHolds.get(`${rt.id}|${n.date}`) ?? 0;
+      const available = Math.max(0, n.available - pending);
+
+      // Closed nights publish 0 AND carry the closed flag. Availability 0 alone is not
+      // equivalent: several OTAs read it as "temporarily sold out" and keep the listing
+      // live, whereas a closure removes it. Rule 5 of the D-7 ruling.
+      return { date: n.date, available: closed ? 0 : available, closed, prices, ...(occupancyPrices ? { occupancyPrices } : {}) };
+    });
+
     included.push({
       roomTypeId: rt.id,
       roomTypeName: rt.name,
       roomTypeCode: rt.code,
       externalRoomId: map.externalRoomId,
-      nights: nights.map((n) => {
-        const closed = isClosed(rt.id, n.date);
-
-        // Only rate plans with a resolvable price for THIS night appear. An unpriced night
-        // is omitted rather than zeroed — see rates.ts.
-        const prices: Record<string, number> = {};
-        for (const plan of ratesByRoomType.get(rt.id) ?? []) {
-          const price = plan.prices[n.date];
-          if (price != null) prices[plan.externalRateId] = price;
-        }
-
-        // Channel bookings received but not yet converted into reservations still hold a
-        // room — see pendingChannelHolds(). Clamped at 0, same as every other count here.
-        const pending = pendingHolds.get(`${rt.id}|${n.date}`) ?? 0;
-        const available = Math.max(0, n.available - pending);
-
-        // Closed nights publish 0 AND carry the closed flag. Availability 0 alone is not
-        // equivalent: several OTAs read it as "temporarily sold out" and keep the listing
-        // live, whereas a closure removes it. Rule 5 of the D-7 ruling.
-        return { date: n.date, available: closed ? 0 : available, closed, prices };
-      }),
+      rateIds: (ratesByRoomType.get(rt.id) ?? []).map((r) => r.externalRateId),
+      nights: channelNights,
+      ...(inventoryModel === "UNIT"
+        ? { units: await assignUnits({ propertyId: link.propertyId, roomTypeId: rt.id, from, to, nights: channelNights }) }
+        : {}),
     });
   }
 
@@ -212,6 +253,8 @@ export async function computeChannelAvailability(opts: {
     propertyName: link.property.name,
     externalPropertyId: link.externalPropertyId,
     syncEnabled: link.syncEnabled,
+    currency: link.property.defaultCurrency,
+    unpricedNights,
     from: formatLocalDay(from.getTime()),
     to: formatLocalDay(to.getTime()),
     roomTypes: included,

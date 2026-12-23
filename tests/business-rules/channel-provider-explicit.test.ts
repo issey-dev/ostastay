@@ -5,7 +5,8 @@ process.env.SECRETS_ENCRYPTION_KEY = "test-channel-provider-explicit-key";
 
 const { prisma } = await import("@/lib/db");
 const { connectProperty, makeChannelProperty, channelTarget } = await import("../helpers/channel");
-const { createConnection, getPropertyConnection, testConnection } = await import("@/lib/channels/connection");
+const { connectedPropertyIds } = await import("@/lib/channels/status");
+const { createConnection, listAllConnections, testConnection } = await import("@/lib/channels/connection");
 const { pushAvailabilityForLink } = await import("@/lib/channels/push");
 const { pollConnection } = await import("@/lib/channels/inbound/poll");
 const { hashWebhookToken } = await import("@/lib/channels/webhook-token");
@@ -53,7 +54,8 @@ describe("a connection to a retired channel manager", () => {
       connection: { provider: "OLDCM", webhookTokenHash: hashWebhookToken(token) },
     });
 
-    expect(await getPropertyConnection(property.id)).toMatchObject({ provider: "OLDCM", needsKeepAlive: false });
+    expect((await listAllConnections(connection.id))[0]).toMatchObject({ provider: "OLDCM", needsKeepAlive: false, retired: true });
+    expect(await connectedPropertyIds([property.id])).toEqual(new Set());
     expect(await pushAvailabilityForLink({ enterpriseId, linkId: link.id })).toMatchObject({ status: "SKIPPED", reason: RETIRED_MESSAGE });
     expect(await pollConnection(connection.id)).toMatchObject({ status: "SKIPPED", reason: RETIRED_MESSAGE });
     expect((await testConnection(connection.id)).lastError).toBe(RETIRED_MESSAGE);

@@ -5,6 +5,9 @@ import { Switch } from "@/components/ui/switch"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { InfoHint } from "@/components/ui/info-hint"
+import { useConfirm } from "@/components/providers/confirm-provider"
+import { toast } from "@/lib/toast"
+import { ACTIVE_PROVIDER_INFO } from "@/lib/channels/providers/info"
 import { MODULES, SERVICE_ADDONS, addonLabel } from "@/lib/modules"
 
 type AddonRow = { module: string; enabled: boolean }
@@ -28,6 +31,7 @@ const ADD_ON_MODULES: readonly string[] = [
 // /api/licenses/enterprise-addons. A missing row always means "not purchased," so
 // each add-on is a plain on/off Switch.
 export function EnterpriseAddonAccessManager({ enterpriseId, enterpriseName }: { enterpriseId: string; enterpriseName: string }) {
+  const confirm = useConfirm()
   const [rows, setRows] = useState<AddonRow[]>([])
   const [loading, setLoading] = useState(true)
 
@@ -44,12 +48,27 @@ export function EnterpriseAddonAccessManager({ enterpriseId, enterpriseName }: {
   useEffect(() => { fetchRows() }, [fetchRows])
 
   const toggle = async (module: string, enabled: boolean) => {
+    // A channel manager keeps selling what it last had, so switching it off is not harmless.
+    const channel = ACTIVE_PROVIDER_INFO.find((p) => p.addonModule === module)
+    if (channel && !enabled) {
+      const ok = await confirm({
+        title: `Switch ${channel.displayName} off for ${enterpriseName}?`,
+        description: `Any property connected to it stops sending rooms and prices, while its channels keep selling what they last had. Close those hotels in ${channel.displayName} first.`,
+        confirmLabel: "Switch off",
+        destructive: true,
+      })
+      if (!ok) return
+    }
     setRows((prev) => prev.map((r) => (r.module === module ? { ...r, enabled } : r)))
-    await fetch("/api/licenses/enterprise-addons", {
+    const res = await fetch("/api/licenses/enterprise-addons", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ enterpriseId, module, enabled }),
-    })
+    }).catch(() => null)
+    if (!res?.ok) {
+      toast.error("Could not save the add-on")
+      await fetchRows()
+    }
   }
 
   if (loading) return <div className="p-8 text-center text-muted-foreground">Loading add-ons...</div>

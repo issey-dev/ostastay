@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { ForbiddenError } from "@/lib/scope";
 import { hasCredentials } from "@/lib/channels/core/credentials";
 import { getProviderContext, isRateLimitPaused } from "@/lib/channels/connection";
+import { BLOCKED_BY_LICENCE, isProviderLicensed } from "@/lib/channels/licence";
 import { recordPushOutcome } from "@/lib/channels/push-batches";
 import { computeChannelAvailability, resolveWindow } from "@/lib/channels/sync";
 import { getProvider } from "@/lib/channels/providers/registry";
@@ -32,6 +33,48 @@ export type PushResult = {
   payload?: unknown;
 };
 
+type PushRequest = {
+  enterpriseId: string;
+  linkId: string;
+  dryRun?: boolean;
+  days?: number;
+  /** Window start, same format resolveWindow() already accepts. Null/omitted means today —
+   *  the on-demand Hub actions (Rate Plan/Inventory tabs) pass an operator-chosen range. */
+  from?: string | null;
+};
+
+// One push at a time per link. Counts are absolute, so an older push finishing last (it was
+// waiting out a throttle, say) would put a room sold in the meantime back on sale. Each push
+// works out its counts only when its turn comes. In memory, because the app runs as one process
+// (DEPLOY.md); with several, this must move to the database. On globalThis so every route's
+// bundle shares it.
+type LinkQueue = { tail: Promise<unknown>; waiting: Map<string, Promise<PushResult>> };
+const g = globalThis as unknown as { channelPushQueues?: Map<string, LinkQueue> };
+const queues = (g.channelPushQueues ??= new Map());
+
+/** Push availability for one link, after any push already running for it. See pushNow(). */
+export async function pushAvailabilityForLink(opts: PushRequest): Promise<PushResult> {
+  if (opts.dryRun) return pushNow(opts);
+
+  const queue: LinkQueue = queues.get(opts.linkId) ?? { tail: Promise.resolve(), waiting: new Map() };
+  queues.set(opts.linkId, queue);
+  // The same push already waiting has not read anything yet, so it will cover this one too.
+  const key = JSON.stringify([opts.enterpriseId, opts.from ?? null, opts.days ?? null]);
+  const waiting = queue.waiting.get(key);
+  if (waiting) return waiting;
+
+  const turn = queue.tail.then(() => {
+    queue.waiting.delete(key);
+    return pushNow(opts);
+  });
+  queue.waiting.set(key, turn);
+  const tail = turn.catch(() => undefined).then(() => {
+    if (queue.tail === tail) queues.delete(opts.linkId);
+  });
+  queue.tail = tail;
+  return turn;
+}
+
 /**
  * Push availability for one link.
  *
@@ -47,15 +90,7 @@ export type PushResult = {
  * before it goes to an OTA, and the payload shape is not yet verified against a live
  * account (see the provider's payload.ts), so it matters.
  */
-export async function pushAvailabilityForLink(opts: {
-  enterpriseId: string;
-  linkId: string;
-  dryRun?: boolean;
-  days?: number;
-  /** Window start, same format resolveWindow() already accepts. Null/omitted means today —
-   *  the on-demand Hub actions (Rate Plan/Inventory tabs) pass an operator-chosen range. */
-  from?: string | null;
-}): Promise<PushResult> {
+async function pushNow(opts: PushRequest): Promise<PushResult> {
   const { enterpriseId, linkId, dryRun = false } = opts;
 
   const link = await prisma.channelPropertyLink.findUnique({
@@ -92,6 +127,12 @@ export async function pushAvailabilityForLink(opts: {
   }
   if (provider.retired) {
     return { ...base, status: "SKIPPED", reason: RETIRED_MESSAGE, roomTypeCount: 0, nightCount: 0 };
+  }
+  if (!dryRun && provider.capabilities.syncDirection === "PULL") {
+    return { ...base, status: "SKIPPED", reason: `${provider.displayName} reads availability from here itself`, roomTypeCount: 0, nightCount: 0 };
+  }
+  if (!dryRun && !(await isProviderLicensed(enterpriseId, provider.id))) {
+    return { ...base, status: "SKIPPED", reason: BLOCKED_BY_LICENCE, roomTypeCount: 0, nightCount: 0 };
   }
   if (!hasCredentials(link.connection)) {
     return { ...base, status: "SKIPPED", reason: "Connection has no credentials", roomTypeCount: 0, nightCount: 0 };

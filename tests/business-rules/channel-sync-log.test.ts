@@ -23,9 +23,8 @@ const { ensureRoles, SYSTEM_ROLE_DEFS } = await import("../../prisma/rbac-seed-d
 const { createConnection, testConnection } = await import("@/lib/channels/connection");
 const { listSyncLogs, pruneSyncLogs } = await import("@/lib/channels/sync-log");
 const { redactForLog, redactHeaders, redactErrorMessage, REDACTED } = await import("@/lib/channels/redact");
-const syncLogsRoute = await import("@/app/api/hub/sync-logs/route");
 
-function stubBeds24(response: unknown, ok = true, status = 200) {
+function stubTokenCm(response: unknown, ok = true, status = 200) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => ({ ok, status, json: async () => response }) as unknown as Response)
@@ -113,7 +112,7 @@ describe("Channel sync log", () => {
     const out = redactForLog({ token: "super-secret", refreshToken: "also-secret", somethingNew: "unknown-field" });
     expect(out).not.toContain("super-secret");
     expect(out).not.toContain("also-secret");
-    // The key a future Beds24 release might add is masked WITHOUT anyone having to
+    // The key a future TokenCM release might add is masked WITHOUT anyone having to
     // remember to blocklist it — this is the point of the whitelist design.
     expect(out).not.toContain("unknown-field");
     // Structure survives, so the shape is still diagnosable.
@@ -150,7 +149,7 @@ describe("Channel sync log", () => {
     const INVITE = "invite-code-TOPSECRET-9999";
     const REFRESH = "refresh-token-TOPSECRET-8888";
     const ACCESS = "access-token-TOPSECRET-7777";
-    stubBeds24({ refreshToken: REFRESH, token: ACCESS, expiresIn: 86400 });
+    stubTokenCm({ refreshToken: REFRESH, token: ACCESS, expiresIn: 86400 });
 
     const created = await createConnection({
       ...(await channelTarget(enterpriseId)),
@@ -179,7 +178,7 @@ describe("Channel sync log", () => {
 
   it("a REJECTED invite code is still logged, even though no connection row is created", async () => {
     const before = await prisma.channelSyncLog.count({ where: { enterpriseId } });
-    stubBeds24({ error: "Token not valid" }, false, 401);
+    stubTokenCm({ error: "Token not valid" }, false, 401);
 
     await expect(
       createConnection({ ...(await channelTarget(enterpriseId)), name: "Doomed", setup: { inviteCode: "bad-code" } })
@@ -200,7 +199,7 @@ describe("Channel sync log", () => {
   });
 
   it("logs survive deletion of the connection they belong to", async () => {
-    stubBeds24({ refreshToken: "r", token: "a", expiresIn: 86400 });
+    stubTokenCm({ refreshToken: "r", token: "a", expiresIn: 86400 });
     const conn = await createConnection({ ...(await channelTarget(enterpriseId)), name: `Ephemeral ${Date.now()}`, setup: { inviteCode: "x" } });
 
     const before = await prisma.channelSyncLog.count({ where: { connectionId: conn.id } });
@@ -220,9 +219,9 @@ describe("Channel sync log", () => {
   // ---------------------------------------------------------------------------
 
   it("filters by outcome and scopes to the caller's enterprise", async () => {
-    stubBeds24({ refreshToken: "r", token: "a", expiresIn: 86400 });
+    stubTokenCm({ refreshToken: "r", token: "a", expiresIn: 86400 });
     const conn = await createConnection({ ...(await channelTarget(enterpriseId)), name: `Filter ${Date.now()}`, setup: { inviteCode: "x" } });
-    stubBeds24({ error: "nope" }, false, 401);
+    stubTokenCm({ error: "nope" }, false, 401);
     await testConnection(conn.id);
 
     const failed = await listSyncLogs(enterpriseId, { outcome: "failed" });
@@ -267,37 +266,5 @@ describe("Channel sync log", () => {
     expect(removed).toBe(1);
     expect(await prisma.channelSyncLog.findUnique({ where: { id: old.id } })).toBeNull();
     expect(await prisma.channelSyncLog.count({ where: { enterpriseId } })).toBe(recentCount - 1);
-  });
-
-  // ---------------------------------------------------------------------------
-  // Access control
-  // ---------------------------------------------------------------------------
-
-  it("GET /api/hub/sync-logs refuses a PROPERTY-scoped user even with Admin rights", async () => {
-    cookieJar.clear();
-    await createSession(propertyScopedUserId);
-    const res = await syncLogsRoute.GET(new Request("http://localhost/api/hub/sync-logs"));
-    expect(res.status).toBe(403);
-    await destroySession();
-  });
-
-  it("GET /api/hub/sync-logs returns one property's entries only, and needs the property", async () => {
-    // Each exchange is recorded against its connection's property (one connection per
-    // property), so a property's Logs screen shows that property's traffic alone.
-    const logged = await prisma.channelSyncLog.findFirstOrThrow({ where: { enterpriseId, propertyId: { not: null } } });
-    const propertyId = logged.propertyId!;
-
-    cookieJar.clear();
-    await createSession(adminId);
-    expect((await syncLogsRoute.GET(new Request("http://localhost/api/hub/sync-logs"))).status).toBe(403);
-    const res = await syncLogsRoute.GET(new Request(`http://localhost/api/hub/sync-logs?propertyId=${propertyId}`));
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body.logs.length).toBeGreaterThan(0);
-    // Every returned row is this property's — verified against the DB, not just trusted
-    // from the response.
-    const ids = body.logs.map((l: { id: string }) => l.id);
-    expect(await prisma.channelSyncLog.count({ where: { id: { in: ids }, enterpriseId, propertyId } })).toBe(ids.length);
-    await destroySession();
   });
 });

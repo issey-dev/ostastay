@@ -24,6 +24,9 @@ export type RatePlanNightlyPrices = {
   externalRateId: string;
   /** Keyed by YYYY-MM-DD. A missing key means NO PRICE — never treat it as zero. */
   prices: Record<string, number>;
+  /** Added per adult above the room type's base occupancy. Absent when the PMS charges nothing
+   *  extra: like Night Audit, only the plan's own (or its parent's) calendar row carries it. */
+  extraAdult: Record<string, number>;
 };
 
 /**
@@ -82,13 +85,15 @@ export async function resolveRatesForLink(opts: {
       roomTypeId: { in: roomTypeIds },
       date: { gte: from, lt: to },
     },
-    select: { ratePlanId: true, roomTypeId: true, date: true, price: true },
+    select: { ratePlanId: true, roomTypeId: true, date: true, price: true, extraAdultPrice: true },
   });
 
   const key = (planId: string, roomTypeId: string, date: string) => `${planId}|${roomTypeId}|${date}`;
   const calendar = new Map<string, number>();
+  const extraAdultCalendar = new Map<string, number>();
   for (const r of rows) {
     calendar.set(key(r.ratePlanId, r.roomTypeId, formatLocalDay(r.date.getTime())), r.price);
+    if (r.extraAdultPrice) extraAdultCalendar.set(key(r.ratePlanId, r.roomTypeId, formatLocalDay(r.date.getTime())), r.extraAdultPrice);
   }
 
   const dates: string[] = [];
@@ -104,6 +109,7 @@ export async function resolveRatesForLink(opts: {
       if (!plan) continue; // mapped plan belongs to another property — ignore rather than trust
 
       const prices: Record<string, number> = {};
+      const extraAdult: Record<string, number> = {};
       for (const date of dates) {
         // 1. the plan's own row
         let price = calendar.get(key(plan.id, roomTypeId, date));
@@ -128,9 +134,12 @@ export async function resolveRatesForLink(opts: {
 
         // Still nothing: leave the date out. Never 0 — see the note above.
         if (price != null) prices[date] = price;
+
+        const extra = extraAdultCalendar.get(key(plan.parentRatePlanId ?? plan.id, roomTypeId, date));
+        if (price != null && extra) extraAdult[date] = extra;
       }
 
-      perPlan.push({ ratePlanId: plan.id, externalRateId: m.externalRateId, prices });
+      perPlan.push({ ratePlanId: plan.id, externalRateId: m.externalRateId, prices, extraAdult });
     }
 
     if (perPlan.length > 0) result.set(roomTypeId, perPlan);

@@ -95,13 +95,12 @@
 - Transportation (2026-10-04)
 - Revenue calendar and stop-sale override (2026-10-10)
 - Cashiering (2026-10-12)
-- Each enterprise can connect its own Beds24 account (2026-10-14)
 - Front Desk and Tape Chart polish (2026-11-07)
 - Keyboard shortcuts (2026-11-07)
 - Osta console: what Osta may see (2026-11-07, 2026-11-08)
 - Phones: nothing scrolls sideways (2026-11-08, 2026-11-09)
 - Channel bookings changed or cancelled after they became a reservation (2026-11-23)
-- ZimmerStack: a licensed add-on on the Uppsolut partner account (2026-11-23)
+- Channel manager: Uppsolut runs it, on ZimmerStack (2026-11-23, 2026-12-22)
 - Channel bookings never store card details (2026-11-23)
 - MIRA guest registration: API and CSV (2026-12-21)
 
@@ -1224,18 +1223,6 @@ owner's rulings:
 - **A currency exchange or paid-out can be linked to an in-house guest.** It is a link only:
   the name and room show on the shift list and the receipt; nothing is posted to the folio.
 
-## Each enterprise can connect its own Beds24 account (2026-10-14)
-
-- **Self-service is the default.** A property admin with `INTEGRATIONS` rights connects (invite
-  code and Beds24 property id), re-authorizes, corrects the id, replaces the webhook URL, runs a
-  deep resync and disconnects, from Hub › property › Channel Manager.
-- **Managed by Uppsolut is opt-in:** Uppsolut connects the property through its own account from
-  the Osta console.
-- **One connection per property**, either way. The licence cap and the one-connection rule are
-  checked before the single-use invite code is spent.
-- The API-credit pool belongs to the Beds24 account, so a self-connected property's pause
-  threshold protects the enterprise's own pool.
-
 ## Front Desk and Tape Chart polish (2026-11-07)
 
 - A dashboard page showing only the status ribbon shows "Nothing on this dashboard yet" with a
@@ -1272,14 +1259,9 @@ owner's rulings:
   customer's users, and the user count is not shown. Osta only checks *whether* a customer has
   any user. **Do not add any of these back without asking the owner.** Support staff see a
   customer's data only inside an approved support session, through the customer's own screens.
-- **An enterprise's own channel connection is "Running" or "Not running" only.**
-  `ChannelConnection.managedBy` is `OSTA` or `ENTERPRISE`. For an `ENTERPRISE` connection Osta
-  gets name, property, enterprise, provider and running; never errors, health times, credits,
-  webhook, settings or logs. Every Osta channel route refuses it (`assertOstaManaged`).
 - **Monitoring** (`/osta/monitoring`): load history is stored per minute (`DbMetricRollup`),
   kept 8 days. p95 is shown as "≤ N ms" because it is estimated from bands. Statement-level
-  views are in memory and for this server only. Channel figures are Uppsolut-run connections
-  only.
+  views are in memory and for this server only.
 - **A page never refreshes on a timer** (house rule). It re-fetches when the browser tab comes
   back into view after 30 seconds, or on Refresh.
 - **Billing** (`/osta/billing`) is a read-only overview. Issuing an invoice and recording a
@@ -1310,7 +1292,7 @@ owner's rulings:
 
 ## Channel bookings changed or cancelled after they became a reservation (2026-11-23)
 
-Applies to every channel manager (Beds24, ZimmerStack, any later one), OTA and website
+Applies to every channel manager (ZimmerStack, any later one), OTA and website
 bookings alike.
 
 - **A cancellation is applied automatically only when it is safe:** the guest has not checked
@@ -1323,20 +1305,32 @@ bookings alike.
   side with a one-click "Apply" (or handled by hand). Never applied automatically, for now.
 - Every cancellation or change that arrives raises a notification, whichever way it is handled.
 
-## ZimmerStack: a licensed add-on on the Uppsolut partner account (2026-11-23)
+## Channel manager: Uppsolut runs it, on ZimmerStack (2026-11-23, 2026-12-22)
 
-- **Every ZimmerStack connection uses Uppsolut's own partner (company) key.** Customers do not
-  connect their own ZimmerStack accounts or keys; there is no self-service ZimmerStack connect.
-- **Uppsolut pays ZimmerStack and bills the customer** for the channel manager.
-- ZimmerStack connections are therefore always managed by Uppsolut (`managedBy: "OSTA"`), set up
-  from the Osta console. The Beds24 rules (self-service by default, managed opt-in) are unchanged.
+Replaces the 2026-10-14 rule (each enterprise connects its own Beds24 account), the 2026-11-07
+rule that hid a customer's own connection from Osta, and the first 2026-12-22 answer to keep
+Beds24 alongside.
+
+- **ZimmerStack is the channel manager for every hotel. Beds24 is retired** (10.1.0). A connection
+  still on Beds24 exchanges nothing; Osta sees it as "No longer supported" and can disconnect it.
+- **Every connection runs on Uppsolut's one ZimmerStack account**, which holds many hotels.
+  Customers have no account or key of their own.
+- **All management is done by Osta admins** in the Osta console: connecting, mapping, defaults,
+  sharing, going live, checks, bookings to resolve, the exchange log.
+- **An enterprise or property only sees whether the channel manager is connected.** No reason, no
+  error, no log, no mapping. "Connected" means rooms and prices really go out: working, sharing on
+  and the add-on on. The one exception is an overbooked stay still to come, which the Hub Overview
+  names, because the hotel has to find the guest a room.
+- **Osta sees a booking's reference, dates, room and state, never the guest's name.**
+- **Uppsolut pays ZimmerStack and bills the customer.**
 - **ZimmerStack is a sellable add-on**, enabled per enterprise in `EnterpriseAddonAccess` like
-  Spa, Excursions and Transportation, and only Osta switches it. Without the add-on, a property
-  cannot be connected to ZimmerStack and ZimmerStack is not offered anywhere.
+  Spa, Excursions and Transportation, and only Osta switches it. A property cannot be connected
+  without it.
 - Turning the add-on off does not delete a live connection: its pushes and polls stop and the
   Osta console shows it as blocked by licence, so nothing disappears silently.
-- **Beds24 is kept alongside ZimmerStack**, also after the ZimmerStack pilot (2026-12-22). It stays
-  available to every enterprise without an add-on.
+- **A night without a price is closed**, for each rate plan that lacks one, and opens again once it
+  has a price. ZimmerStack would otherwise sell it at the rate plan's standing price, which nobody
+  set in the PMS.
 
 ## Channel bookings never store card details (2026-11-23)
 

@@ -11,7 +11,8 @@ import { getPropertyFacts } from "@/lib/osta/property-facts"
 import { ago } from "@/lib/osta/format"
 import { PROPERTY_STATUS_LABEL } from "@/lib/osta/labels"
 import { getProviderInfo } from "@/lib/channels/providers/info"
-import { CONNECTION_STATUS, MANAGED_BY } from "@/lib/channels/connection"
+import { CONNECTION_STATUS } from "@/lib/channels/connection"
+import { ostaConnectionError, ostaConnectionStatus } from "@/lib/channels/status"
 import { addonLabel } from "@/lib/modules"
 import { cn } from "@/lib/utils"
 
@@ -20,7 +21,7 @@ import { cn } from "@/lib/utils"
 // Spa, Excursions and Transportation are ENTERPRISE add-ons (DECISIONS 2026-08-02), so
 // they are shown here read-only and changed on the enterprise's Modules tab.
 
-const SELLABLE = ["EXCURSIONS", "SPA", "TRANSPORTATION", "PLATFORM_EMAIL"] as const
+const SELLABLE = ["EXCURSIONS", "SPA", "TRANSPORTATION", "CHANNEL_ZIMMERSTACK", "PLATFORM_EMAIL"] as const
 
 const fmtDate = (d: Date | string | null) =>
   d ? new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: typeof d === "string" && d.length === 10 ? "UTC" : undefined }) : "—"
@@ -64,7 +65,7 @@ export default async function OstaPropertyDetailPage({ params }: { params: Promi
     where: { id },
     include: {
       enterprise: { select: { id: true, name: true, addonAccess: { where: { enabled: true }, select: { module: true } } } },
-      channelConnection: { select: { name: true, provider: true, status: true, managedBy: true, lastHealthCheckAt: true, lastError: true } },
+      channelConnection: { select: { id: true, name: true, provider: true, status: true, lastHealthCheckAt: true, lastError: true } },
       channelLink: { select: { syncEnabled: true } },
       transportSettings: { select: { enabled: true } },
       _count: { select: { ratePlans: true } },
@@ -79,11 +80,9 @@ export default async function OstaPropertyDetailPage({ params }: { params: Promi
   const ent = property.enterprise
   const enabledAddons = new Set(ent.addonAccess.map((a) => a.module))
 
-  // Channel: an enterprise-run connection reports running / not running only.
   const conn = property.channelConnection
-  const ostaRun = conn?.managedBy === MANAGED_BY.OSTA
-  const running = conn?.status === CONNECTION_STATUS.CONNECTED
-  const failing = ostaRun && conn?.status === CONNECTION_STATUS.ERROR
+  const running = !!conn && ostaConnectionStatus(conn) === CONNECTION_STATUS.CONNECTED
+  const failing = !!conn && ostaConnectionStatus(conn) === CONNECTION_STATUS.ERROR
 
   const occupancy = facts.rooms > 0 ? Math.round((facts.inHouse / facts.rooms) * 100) : null
   const overRooms = facts.maxRooms !== null && facts.rooms > facts.maxRooms
@@ -262,23 +261,18 @@ export default async function OstaPropertyDetailPage({ params }: { params: Promi
           </WidgetReveal>
 
           <WidgetReveal index={4}>
-            <Panel title="Channel manager" action={<Link href={`/osta/enterprises/${ent.id}?tab=channel`} className="text-primary hover:underline">Channel tab</Link>}>
+            <Panel title="Channel manager" action={<Link href={conn ? `/osta/channel-manager/${conn.id}` : "/osta/channel-manager"} className="text-primary hover:underline">{conn ? "Manage" : "Channel Manager"}</Link>}>
               <div className="space-y-1 px-4 py-3 text-sm">
                 {!conn ? (
                   <p className="text-muted-foreground">Not connected.</p>
                 ) : (
                   <>
-                    <p className="flex flex-wrap items-center gap-2">
-                      <StatusBadge label={running ? "Running" : failing ? "Failing" : "Not running"} tone={running ? "success" : failing ? "danger" : "neutral"} dot />
-                      <span className="text-muted-foreground">{ostaRun ? "set up by Osta" : "the enterprise's own account"}</span>
+                    <p>
+                      <StatusBadge label={running ? "Connected" : failing ? "Failing" : "Not connected"} tone={running ? "success" : failing ? "danger" : "neutral"} dot />
                     </p>
-                    {ostaRun && (
-                      <>
-                        <p className="text-muted-foreground">{conn.name} · {getProviderInfo(conn.provider).displayName} · sync {property.channelLink?.syncEnabled ? "on" : "off"}</p>
-                        {conn.lastHealthCheckAt && <p className="text-xs text-muted-foreground">Checked {ago(conn.lastHealthCheckAt.toISOString(), nowIso)}</p>}
-                        {conn.lastError && <p className="text-xs text-destructive">{conn.lastError}</p>}
-                      </>
-                    )}
+                    <p className="text-muted-foreground">{conn.name} · {getProviderInfo(conn.provider).displayName} · sharing {property.channelLink?.syncEnabled ? "on" : "off"}</p>
+                    {conn.lastHealthCheckAt && <p className="text-xs text-muted-foreground">Checked {ago(conn.lastHealthCheckAt.toISOString(), nowIso)}</p>}
+                    {ostaConnectionError(conn) && <p className="text-xs text-destructive">{ostaConnectionError(conn)}</p>}
                   </>
                 )}
               </div>

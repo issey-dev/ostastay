@@ -188,7 +188,7 @@ export function TodayInbox({ items, now }: { items: InboxItem[]; now: number }) 
                   )}
                   {item.kind === "channel" && (
                     <>
-                      <Link href="/osta/channel-manager" className={buttonVariants({ size: "sm", variant: "outline" })}>Open</Link>
+                      <Link href={`/osta/channel-manager/${item.connectionId}`} className={buttonVariants({ size: "sm", variant: "outline" })}>Open</Link>
                       <Button size="sm" disabled={isBusy} onClick={() => testChannel(item)}>{isBusy ? "Testing…" : "Test now"}</Button>
                     </>
                   )}

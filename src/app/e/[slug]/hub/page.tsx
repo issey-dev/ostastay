@@ -1,6 +1,6 @@
 import Link from "next/link"
 import { requireSession } from "@/lib/scope"
-import { loadHubOverview, type ChannelStatus, type OverviewBanner } from "@/lib/hub-overview"
+import { loadHubOverview, type OverviewBanner } from "@/lib/hub-overview"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { HubPageHeader } from "@/components/hub/hub-page-header"
@@ -21,7 +21,7 @@ export default async function HubOverviewPage({ params }: { params: Promise<{ sl
     <div className="space-y-6">
       <HubPageHeader
         title="Overview"
-        hint="What needs attention across the properties you set up: missing setup, Green Tax register issues, channel manager problems and failed background jobs. Nothing shows here when everything is in order."
+        hint="What needs attention across the properties you set up: missing setup, Green Tax register issues, channel overbookings and failed background jobs. Nothing shows here when everything is in order."
         description={
           banners.length === 0
             ? "Everything is set up — nothing needs attention."
@@ -53,7 +53,7 @@ export default async function HubOverviewPage({ params }: { params: Promise<{ sl
               {channels.map((c) => (
                 <li key={c.propertyId} className="flex items-center justify-between gap-3 py-2 text-sm max-sm:min-h-11">
                   <Link href={c.href} className="font-medium hover:underline">{c.propertyName}</Link>
-                  <ChannelBadge status={c.status} />
+                  <Badge variant={c.connected ? "default" : "outline"}>{c.connected ? "Connected" : "Not connected"}</Badge>
                 </li>
               ))}
             </ul>
@@ -95,16 +95,4 @@ function Banner({ banner }: { banner: OverviewBanner }) {
       )}
     </div>
   )
-}
-
-const CHANNEL_LABEL: Record<ChannelStatus, string> = {
-  ACTIVE: "Active",
-  INACTIVE: "Inactive",
-  ERROR: "Error",
-  NOT_CONNECTED: "Not connected",
-}
-
-function ChannelBadge({ status }: { status: ChannelStatus }) {
-  const variant = status === "ACTIVE" ? "default" : status === "ERROR" ? "destructive" : status === "INACTIVE" ? "secondary" : "outline"
-  return <Badge variant={variant}>{CHANNEL_LABEL[status]}</Badge>
 }

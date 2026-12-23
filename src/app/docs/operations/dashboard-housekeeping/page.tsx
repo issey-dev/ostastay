@@ -23,7 +23,7 @@ export default function DashboardHousekeepingGuide() {
         rows={[
           ["Night Audit", "Up to date, running (with the step it is on), or how many days behind it is. Red means more than one day behind.", "Night Audit"],
           ["Cashier shifts open", "How many cashier drawers are open now.", "Cashiering"],
-          ["Channel connections", "Whether the property is connected to its channel manager and whether anything has failed.", "(shown for information)"],
+          ["Channel manager", "Whether the property is connected to its channel manager.", "(shown for information)"],
         ]}
       />
       <p>A chip that opens another page ends in a small arrow, and shows where it leads when you hover over it.</p>

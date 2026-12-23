@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterEach, vi } from "vitest";
-import type { Beds24RoomCalendar } from "@/lib/channels/providers/beds24/payload";
+import type { TokenCmRoomCalendar } from "../channels/token-vendor/payload";
 
 process.env.SECRETS_ENCRYPTION_KEY = "test-push-key";
 
@@ -9,7 +9,7 @@ vi.mock("next/headers", () => ({
 
 const { prisma } = await import("@/lib/db");
 const { connectProperty } = await import("../helpers/channel");
-const { compactNights, buildCalendarPayload, countNights } = await import("@/lib/channels/providers/beds24/payload");
+const { compactNights, buildCalendarPayload, countNights } = await import("../channels/token-vendor/payload");
 const { pushAvailabilityForLink, pushAllEnabledLinks } = await import("@/lib/channels/push");
 const { ForbiddenError } = await import("@/lib/scope");
 const { formatLocalDay } = await import("@/lib/availability");
@@ -116,6 +116,8 @@ describe("Channel push", () => {
       propertyName: "P",
       externalPropertyId: "x",
       syncEnabled: true,
+      currency: "USD",
+      unpricedNights: "LEFT_AS_IS" as const,
       from: "2026-03-01",
       to: "2026-03-04",
       excluded: [{ roomTypeId: "gone", roomTypeName: "Gone", reason: "Not mapped" }],
@@ -125,6 +127,7 @@ describe("Channel push", () => {
           roomTypeName: "A",
           roomTypeCode: "A",
           externalRoomId: "1001",
+          rateIds: [],
           nights: [
             { date: "2026-03-01", available: 2, closed: false, prices: {} },
             { date: "2026-03-02", available: 2, closed: false, prices: {} },
@@ -189,7 +192,7 @@ describe("Channel push", () => {
       });
 
       const connection = await prisma.channelConnection.create({
-        data: { enterpriseId, propertyId: property.id, provider: "BEDS24", name: `Push Conn ${Date.now()}`, refreshToken: "stored" },
+        data: { enterpriseId, propertyId: property.id, provider: "TOKENCM", name: `Push Conn ${Date.now()}`, refreshToken: "stored" },
       });
       connectionId = connection.id;
 
@@ -229,8 +232,8 @@ describe("Channel push", () => {
       const result = await pushAvailabilityForLink({ enterpriseId, linkId, dryRun: true, days: 3 });
 
       expect(result.status).toBe("DRY_RUN");
-      // This connection is Beds24, so the opaque dry-run payload is its wire format.
-      expect((result.payload as Beds24RoomCalendar[] | undefined)?.[0].roomId).toBe(2002);
+      // This connection is TokenCM, so the opaque dry-run payload is its wire format.
+      expect((result.payload as TokenCmRoomCalendar[] | undefined)?.[0].roomId).toBe(2002);
       expect(result.nightCount).toBe(3);
       // Inspecting the body before it reaches an OTA is the entire point of dry run.
       expect(spy).not.toHaveBeenCalled();
@@ -270,7 +273,7 @@ describe("Channel push", () => {
     });
 
     it("reports a failure instead of throwing, so one property cannot abort a sweep", async () => {
-      stubFetch({ error: "Beds24 is unavailable" }, false, 503);
+      stubFetch({ error: "TokenCM is unavailable" }, false, 503);
       const result = await pushAvailabilityForLink({ enterpriseId, linkId, days: 2 });
 
       expect(result.status).toBe("FAILED");
@@ -328,7 +331,7 @@ describe("Channel push", () => {
 
       const result = await pushAvailabilityForLink({ enterpriseId, linkId, dryRun: true, days: 2 });
       // One sellable room and nothing booked.
-      expect((result.payload as Beds24RoomCalendar[])[0].calendar[0]).toMatchObject({ from: d(0), numAvail: 1 });
+      expect((result.payload as TokenCmRoomCalendar[])[0].calendar[0]).toMatchObject({ from: d(0), numAvail: 1 });
     });
   });
 });

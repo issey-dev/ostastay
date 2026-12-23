@@ -23,7 +23,7 @@ import { CHARGE_BUCKET_SELECT, lineReportBucket, reportBucketLabel } from "@/lib
 import { computeFolioBalance } from "@/lib/debtor-accounts";
 import { computeFolioAgingBuckets, totalOutstanding, type AgingBuckets } from "@/lib/debtor-aging";
 import { round2, sumMoney } from "@/lib/money";
-import { CONNECTION_STATUS } from "@/lib/channels/connection";
+import { connectedPropertyIds } from "@/lib/channels/status";
 import type { ReportBucket } from "@/lib/posting/charge-tree";
 
 // ── Shapes ────────────────────────────────────────────────────────────────────────
@@ -168,7 +168,7 @@ export type DashboardOverview = {
 
   pos?: { checksToday: number; salesToday: number; byOutlet: { name: string; amount: number }[] };
 
-  integrations?: { connections: number; activeConnections: number; pendingInbound: number; failedInbound: number; syncErrors24h: number; lastSyncAt: string | null };
+  integrations?: { connected: boolean };
 
   activity?: { id: string; at: string; user: string; module: string; action: string; description: string }[];
 
@@ -871,27 +871,8 @@ export async function buildDashboardOverview(
   // ── Channel connectivity (Hub module — enterprise-scoped users only) ────────────
   if (hasEnterpriseHubAccess(ctx) && can("INTEGRATIONS")) {
     out.visibleSections.push("integrations");
-    const dayAgo = new Date(Date.now() - DAY_MS);
-    const [connections, activeConnections, pendingInbound, failedInbound, syncErrors24h, lastOk] = await Promise.all([
-      prisma.channelConnection.count({ where: { enterpriseId: ctx.enterpriseId } }),
-      prisma.channelConnection.count({ where: { enterpriseId: ctx.enterpriseId, status: CONNECTION_STATUS.CONNECTED } }),
-      prisma.channelInboundBooking.count({ where: { enterpriseId: ctx.enterpriseId, status: "RECEIVED" } }),
-      prisma.channelInboundBooking.count({ where: { enterpriseId: ctx.enterpriseId, status: "FAILED" } }),
-      prisma.channelSyncLog.count({ where: { enterpriseId: ctx.enterpriseId, ok: false, createdAt: { gte: dayAgo } } }),
-      prisma.channelSyncLog.findFirst({
-        where: { enterpriseId: ctx.enterpriseId, ok: true },
-        orderBy: { createdAt: "desc" },
-        select: { createdAt: true },
-      }),
-    ]);
-    out.integrations = {
-      connections,
-      activeConnections,
-      pendingInbound,
-      failedInbound,
-      syncErrors24h,
-      lastSyncAt: lastOk?.createdAt.toISOString() ?? null,
-    };
+    // Connected or not, and nothing else: Uppsolut runs the connection (DECISIONS.md, 2026-12-22).
+    out.integrations = { connected: (await connectedPropertyIds([propertyId])).has(propertyId) };
   }
 
   // ── Activity feed ───────────────────────────────────────────────────────────────

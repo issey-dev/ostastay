@@ -9,7 +9,7 @@ vi.mock("next/headers", () => ({
 const { prisma } = await import("@/lib/db");
 const { resolveRatesForLink } = await import("@/lib/channels/rates");
 const { computeChannelAvailability } = await import("@/lib/channels/sync");
-const { compactNights } = await import("@/lib/channels/providers/beds24/payload");
+const { compactNights } = await import("../channels/token-vendor/payload");
 const { formatLocalDay } = await import("@/lib/availability");
 
 function day(offset: number): Date {
@@ -49,7 +49,7 @@ describe("Channel rates", () => {
     propertyId = property.id;
 
     const connection = await prisma.channelConnection.create({
-      data: { enterpriseId, propertyId, provider: "BEDS24", name: `Rates Conn ${Date.now()}`, refreshToken: "x" },
+      data: { enterpriseId, propertyId, provider: "TOKENCM", name: `Rates Conn ${Date.now()}`, refreshToken: "x" },
     });
     linkId = (
       await prisma.channelPropertyLink.create({
@@ -88,7 +88,7 @@ describe("Channel rates", () => {
       })
     ).id;
 
-    // Beds24 stores prices in sixteen NUMBERED SLOTS per room, so a mapping holds a slot
+    // TokenCM stores prices in sixteen NUMBERED SLOTS per room, so a mapping holds a slot
     // number rather than an arbitrary rate id. Verified against its official OpenAPI spec.
     for (const [planId, ext] of [
       [basePlanId, "1"],
@@ -187,7 +187,7 @@ describe("Channel rates", () => {
     // Availability is identical across all three nights. Merging on that alone would
     // publish 100 for a night that costs 150 — a silent mispricing, worse than a failure.
     expect(ranges).toHaveLength(2);
-    // Slots are emitted as Beds24's flat priceN fields, not a nested map.
+    // Slots are emitted as TokenCM's flat priceN fields, not a nested map.
     expect(ranges[0]).toMatchObject({ from: "2026-05-01", to: "2026-05-02", price1: 100 });
     expect(ranges[1]).toMatchObject({ from: "2026-05-03", to: "2026-05-03", price1: 150 });
   });
@@ -211,9 +211,9 @@ describe("Channel rates", () => {
     expect(Object.keys(ranges[0]).some((k) => /^price\d+$/.test(k))).toBe(false);
   });
 
-  it("rejects a price slot outside Beds24's 1-16 range", async () => {
+  it("rejects a price slot outside TokenCM's 1-16 range", async () => {
     const { setRatePlanMapping } = await import("@/lib/channels/sharing");
-    // Beds24 has exactly sixteen numbered slots; anything else could never be turned into
+    // TokenCM has exactly sixteen numbered slots; anything else could never be turned into
     // a priceN field and would silently never be sent.
     await expect(
       setRatePlanMapping({ enterpriseId, linkId, ratePlanId: ownPlanId, externalRateId: "99" })

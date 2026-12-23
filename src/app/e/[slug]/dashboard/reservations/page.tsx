@@ -55,7 +55,7 @@ import { FirstLoadFade } from "@/components/dashboard/motion-kit"
 type Reservation = {
   id: string
   confirmationNo: string
-  /** The channel's own booking id (Beds24/OTA ref) for channel-sourced reservations. */
+  /** The channel's own booking id (OTA ref) for channel-sourced reservations. */
   externalRef: string | null
   status: string
   /** End of the option for a TENTATIVE booking (Agent Portal plan A-14). */
